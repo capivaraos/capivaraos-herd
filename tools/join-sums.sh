@@ -11,7 +11,7 @@
 # It writes <dir>/SHA256SUMS only if:
 #   * there is no SHA256SUMS or SHA256SUMS.asc in <dir> yet (no stale file);
 #   * SOURCE.x86_64 and SOURCE.aarch64 name their own architecture, the same
-#     version and the given commit;
+#     version and the given commit, and the same Herd packages and keys;
 #   * each SHA256SUMS.<arch> lists exactly its two images, by plain name;
 #   * every image hashes, here, to the value listed;
 #   * <dir> holds no other CapivaraOS-HERD-* file.
@@ -56,6 +56,12 @@ for a in "${ARCHES[@]}"; do
     sha256sum --quiet --strict -c "$sums" || die "an image does not match $sums."
     mapfile -t -O "${#expected[@]}" expected <<< "$want"
 done
+
+# Both builds used the same Herd packages and keys.
+inputs() { grep -E '^(herd-rpm|key) ' "SOURCE.$1" | sort; }
+[ -n "$(inputs "${ARCHES[0]}")" ] || die "SOURCE.${ARCHES[0]} lists no Herd packages or keys."
+[ "$(inputs "${ARCHES[0]}")" = "$(inputs "${ARCHES[1]}")" ] \
+    || die "the two builds used different Herd packages or keys (herd-rpm/key lines of SOURCE.*)."
 
 # No other release image may sit next to these.
 mapfile -t present < <(find . -maxdepth 1 -name 'CapivaraOS-HERD-*' -printf '%f\n' | sort)

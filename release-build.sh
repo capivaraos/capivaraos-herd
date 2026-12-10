@@ -44,10 +44,13 @@ VERSION="$(awk -F'"' '/^version[[:space:]]*=/{print $2; exit}' blueprints/capiva
 # the commit is written next to the checksums, so the x86_64 and aarch64
 # builds can be compared before the joined SHA256SUMS is signed.
 [ -z "${HERD_TEST_UNSIGNED:-}" ] || { echo "ERROR: HERD_TEST_UNSIGNED is set; a release build checks every signature." >&2; exit 1; }
-COMMIT="$(git -C "$REPO_DIR" rev-parse HEAD 2>/dev/null)" \
+# git runs as root here: trust this checkout only for these two commands and
+# turn off fsmonitor, so a setting in .git/config runs nothing as root.
+rgit() { GIT_OPTIONAL_LOCKS=0 git -c safe.directory="$REPO_DIR" -c core.fsmonitor=false -C "$REPO_DIR" "$@"; }
+COMMIT="$(rgit rev-parse HEAD 2>/dev/null)" \
     || { echo "ERROR: not a git checkout; build a release from a clone of the tag." >&2; exit 1; }
-[ -z "$(git -C "$REPO_DIR" status --porcelain --untracked-files=no)" ] \
-    || { echo "ERROR: the checkout has uncommitted changes." >&2; exit 1; }
+[ -z "$(rgit status --porcelain --untracked-files=all)" ] \
+    || { echo "ERROR: the checkout has uncommitted or untracked files." >&2; exit 1; }
 
 QCOW2="CapivaraOS-HERD-${VERSION}-${ARCH}.qcow2"
 ISO="CapivaraOS-HERD-${VERSION}-${ARCH}.installer.iso"
@@ -68,7 +71,15 @@ echo "########## 3/3: owner and checksums ##########"
 chown -R "$OWNER":"$OWNER" "$REPO_DIR/out"
 cd "$REPO_DIR/out"
 sha256sum "$QCOW2" "$ISO" > "$SUMS"
-printf 'version %s\narch %s\ncommit %s\n' "$VERSION" "$ARCH" "$COMMIT" > "$SOURCE"
+{
+    printf 'version %s\narch %s\ncommit %s\n' "$VERSION" "$ARCH" "$COMMIT"
+    # The Herd packages the ISO was built from (the checked copy) and the
+    # keys they were checked with: the two architectures must match.
+    ( cd /var/tmp/herd-iso/herd-local && sha256sum capivaraos-herd-*.rpm ) | sed 's/^/herd-rpm /'
+    for k in keys/RPM-GPG-KEY-capivaraos-herd keys/RPM-GPG-KEY-capivaraos-herd-reserve; do
+        printf 'key %s %s\n' "$(sha256sum "$REPO_DIR/$k" | cut -d' ' -f1)" "$k"
+    done
+} > "$SOURCE"
 chown "$OWNER":"$OWNER" "$SUMS" "$SOURCE"
 
 echo

@@ -8,7 +8,10 @@
 #     group or others (/var/tmp lets any local account create a directory
 #     there first);
 #   * packages: signed by a key the build trusts, checked with a private rpm
-#     keyring, so the host's own rpm keyring is neither used nor changed.
+#     keyring, so the host's own rpm keyring is neither used nor changed;
+#   * the Herd packages are copied first into a directory of the account
+#     running the build (root, in a release), and checked and used only
+#     there, so the input directory cannot change them after the check.
 #
 # HERD_TEST_UNSIGNED=1 accepts unsigned Herd packages, for test builds only.
 # Fedora packages are always checked. release-build.sh refuses the variable.
@@ -71,13 +74,17 @@ guard_check_rpms() {
     for a in "${keys[@]}"; do
         rpmkeys --root "$kr" --import "$a" || { rm -rf "$kr"; guard_die "cannot import key $a."; }
     done
-    local bad=0 out
+    # The whole output line must match, with a zero exit status: the output
+    # starts with the file name, which may itself contain the text "OK".
+    local bad=0 out rc
     for a in "${rpms[@]}"; do
-        out="$(rpmkeys --root "$kr" -K "$a" 2>&1)"
-        case "$out" in
-            *"digests signatures OK"*) ;;
-            *) echo "REFUSED: $out" >&2; bad=1 ;;
-        esac
+        if [[ ! "$(basename -- "$a")" =~ ^[A-Za-z0-9._+-]+\.rpm$ ]]; then
+            echo "REFUSED: unexpected file name: $a" >&2; bad=1; continue
+        fi
+        rc=0; out="$(rpmkeys --root "$kr" -K -- "$a" 2>&1)" || rc=$?
+        if [ "$rc" -ne 0 ] || [ "$out" != "$a: digests signatures OK" ]; then
+            echo "REFUSED: $out" >&2; bad=1
+        fi
     done
     rm -rf "$kr"
     [ "$bad" = 0 ] || guard_die "packages without a valid signature from a trusted key (listed above)."
@@ -87,6 +94,39 @@ guard_check_rpms() {
 guard_herd_keys() {
     echo "$1/keys/RPM-GPG-KEY-capivaraos-herd"
     echo "$1/keys/RPM-GPG-KEY-capivaraos-herd-reserve"
+}
+
+# guard_stage_herd SRC DEST PROJECT_DIR: copies the capivaraos-herd-*.rpm of
+# SRC (owner and mode checked by guard_herd_rpms first) into a new DEST of the
+# account running the build, refusing any other package in SRC, then checks
+# every signature in DEST and indexes DEST with createrepo_c. Builds read
+# only DEST.
+guard_stage_herd() {
+    local src="$1" dest="$2" p="$3"
+    guard_herd_rpms "$src" "$p" >/dev/null
+    local others
+    others="$(find "$src" -mindepth 1 -name '*.rpm' ! -path "$src/capivaraos-herd-*.rpm" -print | head -5)"
+    [ -z "$others" ] || guard_die "$src holds packages that are not Herd packages: $others"
+    others="$(find "$src" -mindepth 2 -name '*.rpm' -print | head -5)"
+    [ -z "$others" ] || guard_die "$src holds packages in subdirectories: $others"
+    rm -rf "$dest"
+    mkdir -m 0755 "$dest" || guard_die "cannot create $dest."
+    guard_dir "$dest" "$(id -u)"
+    local f n=0
+    for f in "$src"/capivaraos-herd-*.rpm; do
+        [ -f "$f" ] && [ ! -L "$f" ] || guard_die "$f is not a regular file."
+        install -m 0644 -- "$f" "$dest/" || guard_die "cannot copy $f."
+        n=$((n + 1))
+    done
+    local rpms=(); mapfile -t rpms < <(find "$dest" -maxdepth 1 -type f -name '*.rpm' | sort)
+    if [ "${HERD_TEST_UNSIGNED:-}" = 1 ]; then
+        echo "WARNING: HERD_TEST_UNSIGNED=1: Herd packages are NOT signature-checked. Test build only." >&2
+    else
+        local keys=(); mapfile -t keys < <(guard_herd_keys "$p")
+        guard_check_rpms "${keys[@]}" -- "${rpms[@]}"
+    fi
+    createrepo_c -q "$dest" >/dev/null || guard_die "createrepo_c failed in $dest."
+    echo "    ${n} Herd packages copied to ${dest} and checked."
 }
 
 # guard_herd_rpms DIR PROJECT_DIR: checks the local Herd package directory:

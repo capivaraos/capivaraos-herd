@@ -5,7 +5,8 @@
 # four lines, and that each of these is refused, writing nothing:
 #   missing architecture, different versions, a build from another commit,
 #   a duplicate line, a stale SHA256SUMS or SHA256SUMS.asc, a changed image,
-#   an extra image, a path in a file name, a short commit.
+#   an extra image, a path in a file name, a short commit, different Herd
+#   packages or keys, no package or key lines.
 # Usage (from the repository root): ./tests/test-join-sums.sh
 # =============================================================================
 set -euo pipefail
@@ -26,7 +27,9 @@ mkset() {
           echo "qcow2 $a" > "CapivaraOS-HERD-2.0.1-$a.qcow2"
           echo "iso $a" > "CapivaraOS-HERD-2.0.1-$a.installer.iso"
           sha256sum "CapivaraOS-HERD-2.0.1-$a.qcow2" "CapivaraOS-HERD-2.0.1-$a.installer.iso" > "SHA256SUMS.$a"
-          printf 'version 2.0.1\narch %s\ncommit %s\n' "$a" "$C" > "SOURCE.$a" )
+          printf 'version 2.0.1\narch %s\ncommit %s\n' "$a" "$C" > "SOURCE.$a"
+          printf 'herd-rpm %s  capivaraos-herd-branding-2.0.1-1.fc45.herd.noarch.rpm\nkey %s keys/RPM-GPG-KEY-capivaraos-herd\n' \
+              "$(printf a%.0s {1..64})" "$(printf b%.0s {1..64})" >> "SOURCE.$a" )
     done
 }
 # refused NAME SETUP: builds a set, applies SETUP to it, expects a refusal
@@ -58,6 +61,8 @@ refused changed-image 'echo changed >> CapivaraOS-HERD-2.0.1-aarch64.qcow2'
 refused extra-image   'echo x > CapivaraOS-HERD-2.0.0-x86_64.qcow2'
 refused path-in-name  'sed -i "s#  Capi#  ./Capi#" SHA256SUMS.x86_64'
 refused wrong-arch    'sed -i s/aarch64/x86_64/ SOURCE.aarch64'
+refused other-herd-rpm "sed -i 's/^herd-rpm a/herd-rpm c/' SOURCE.aarch64"
+refused no-inputs     "sed -i '/^herd-rpm\\|^key/d' SOURCE.x86_64 SOURCE.aarch64"
 refused short-commit  ':' "${C:0:7}"
 refused other-version-images 'for a in x86_64 aarch64; do mv CapivaraOS-HERD-2.0.1-$a.qcow2 CapivaraOS-HERD-2.0.2-$a.qcow2; done'
 

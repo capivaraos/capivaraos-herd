@@ -60,21 +60,44 @@ command -v composer-cli >/dev/null || {
 # any output". The branding repo is therefore served over local HTTP. It
 # serves only the Herd RPM, so branding from another spin cannot be picked up.
 HTTP_PID=""
-cleanup() { [ -n "$HTTP_PID" ] && kill "$HTTP_PID" 2>/dev/null || true; }
+STAGE=""
+cleanup() {
+    [ -n "$HTTP_PID" ] && kill "$HTTP_PID" 2>/dev/null
+    [ -n "$STAGE" ] && rm -rf "$STAGE"
+    return 0
+}
 trap cleanup EXIT
 
-if [ -d "$BRANDING_REPO" ] || [ -L "$BRANDING_REPO" ]; then
+# A source left by an earlier run is always removed, so it is never reused.
+sudo composer-cli sources delete capivaraos-herd-branding 2>/dev/null || true
+[ -d "$BRANDING_REPO" ] || [ -L "$BRANDING_REPO" ] \
+    || guard_die "branding repository not found in ${BRANDING_REPO}. Build the Herd RPMs and run createrepo_c first (see README.md)."
+
+# our_listener: the only listener on the port is our server.
+our_listener() {
+    command -v ss >/dev/null || guard_die "ss (iproute) is needed to check the port."
+    local l; l="$(ss -Hltnp "sport = :${BRANDING_PORT}" 2>/dev/null)"
+    [ "$(printf '%s\n' "$l" | grep -c .)" -eq 1 ] \
+        && printf '%s\n' "$l" | grep -q "pid=${HTTP_PID}," \
+        || guard_die "port ${BRANDING_PORT} is not served by this build's server alone."
+}
+
+if :; then
     # Owner, mode and signatures of the Herd packages (HERD_TEST_UNSIGNED=1
-    # skips the signatures, for test builds only).
-    guard_herd_rpms "$BRANDING_REPO" "$SCRIPT_DIR"
+    # skips the signatures, for test builds only), checked in a private copy
+    # that is the only directory served.
+    STAGE="$(mktemp -d)"
+    chmod 0755 "$STAGE"
+    guard_stage_herd "$BRANDING_REPO" "$STAGE/repo" "$SCRIPT_DIR"
     BRANDING_PORT="${BRANDING_PORT:-8099}"
     # The port must be free: if another process already listened on it, the
     # server below would fail silently and osbuild would take that process's
     # packages.
+    command -v ss >/dev/null || guard_die "ss (iproute) is needed to check the port."
     [ -z "$(ss -Hltn "sport = :${BRANDING_PORT}" 2>/dev/null)" ] \
         || guard_die "port ${BRANDING_PORT} is already in use (set BRANDING_PORT=<free port>)."
     python3 -m http.server "$BRANDING_PORT" --bind 127.0.0.1 \
-        --directory "$BRANDING_REPO" >/dev/null 2>&1 &
+        --directory "$STAGE/repo" >/dev/null 2>&1 &
     HTTP_PID=$!
 
     # Wait for the server to answer before registering the source.
@@ -89,11 +112,12 @@ if [ -d "$BRANDING_REPO" ] || [ -L "$BRANDING_REPO" ]; then
         echo "       (set BRANDING_PORT=<free port> if 8099 is in use.)" >&2
         exit 1
     }
-    # The answer must come from our server, serving our directory.
+    # The answer must come from our server, serving our copy.
     kill -0 "$HTTP_PID" 2>/dev/null || guard_die "the branding HTTP server exited."
+    our_listener
     curl -sf "http://127.0.0.1:${BRANDING_PORT}/repodata/repomd.xml" \
-        | cmp -s - "$BRANDING_REPO/repodata/repomd.xml" \
-        || guard_die "port ${BRANDING_PORT} does not serve ${BRANDING_REPO}."
+        | cmp -s - "$STAGE/repo/repodata/repomd.xml" \
+        || guard_die "port ${BRANDING_PORT} does not serve ${STAGE}/repo."
     # Signature check in osbuild too, with the two Herd public keys inline.
     if [ "${HERD_TEST_UNSIGNED:-}" = 1 ]; then
         SRC_GPG="check_gpg = false"
@@ -113,14 +137,8 @@ ${SRC_GPG}
 check_ssl = false
 system = false
 EOF
-    # Remove an older source of the same name (e.g. file:// from an earlier run)
-    # so that the HTTP URL really replaces it.
-    sudo composer-cli sources delete capivaraos-herd-branding 2>/dev/null || true
     sudo composer-cli sources add "$SRC_TOML"
     rm -f "$SRC_TOML"
-else
-    echo "WARNING: branding repository not found in ${BRANDING_REPO}." >&2
-    echo "         Run rpm/build-rpm.sh and createrepo_c first (see README.md)." >&2
 fi
 
 # ── 1b. Fedora updates repository ───────────────────────────────────────────
@@ -175,6 +193,7 @@ sudo composer-cli blueprints depsolve "$BLUEPRINT_NAME"
 # ── 3. Compose each image type ──────────────────────────────────────────────
 mkdir -p "$RESULT_DIR"
 for TYPE in "${TYPES[@]}"; do
+    our_listener
     echo "==> Composing ${TYPE}..."
     COMPOSE_ID="$(sudo composer-cli compose start "$BLUEPRINT_NAME" "$TYPE" \
         | awk '/Compose/{print $2}')"

@@ -25,6 +25,10 @@
 #          ~/rpmbuild/RPMS/noarch/capivaraos-herd-{repos,autoupdate,upgrade}-*.rpm \
 #          /var/tmp/capivaraos-herd-repo/
 #       createrepo_c /var/tmp/capivaraos-herd-repo
+#   The packages must be signed with a Herd key (keys/): this script copies
+#   them into $WORK, checks every signature there and builds from that copy.
+#   For a test build from unsigned packages: sudo HERD_TEST_UNSIGNED=1
+#   ./build-iso.sh (Herd signatures not checked; release-build.sh refuses it).
 #
 # Usage:  sudo ./build-iso.sh
 # =============================================================================
@@ -93,7 +97,9 @@ done
 # every Herd package must be signed by a Herd key (HERD_TEST_UNSIGNED=1 skips
 # that check, for test builds only).
 guard_root_dir "$WORK"
-guard_herd_rpms "$BRANDING_REPO" "$SCRIPT_DIR"
+# The Herd packages are used only from this checked copy inside $WORK.
+HERD_LOCAL="$WORK/herd-local"
+guard_stage_herd "$BRANDING_REPO" "$HERD_LOCAL" "$SCRIPT_DIR"
 FEDORA_KEY="$(guard_fedora_key "$RELEASEVER")"
 mapfile -t HERD_KEYS < <(guard_herd_keys "$SCRIPT_DIR")
 if [ "${HERD_TEST_UNSIGNED:-}" = 1 ]; then
@@ -139,7 +145,7 @@ fedora_repos "exclude=fedora-logos" > "$REPODIR/fedora.repo"
 cat > "$REPODIR/herd-local.repo" <<EOF
 [herd-local]
 name=CapivaraOS HERD local
-baseurl=file://${BRANDING_REPO}
+baseurl=file://${HERD_LOCAL}
 enabled=1
 ${HERD_GPG}
 EOF
@@ -155,9 +161,15 @@ fedora_repos "" > "$PAYLOAD_REPODIR/fedora.repo"
 # lorax requires that the output directory does NOT exist.
 # Reuses an installer already built (lorax is the longest step). To force a
 # rebuild, delete $WORK/lorax or run with FORCE_LORAX=1.
-if [ -f "$BOOT_ISO" ] && [ -z "${FORCE_LORAX:-}" ]; then
+# An installer built in test mode is never reused by a signed build, nor the
+# other way round: the mode is written next to it.
+LORAX_MODE=signed
+[ "${HERD_TEST_UNSIGNED:-}" = 1 ] && LORAX_MODE=test-unsigned
+if [ -f "$BOOT_ISO" ] && [ -z "${FORCE_LORAX:-}" ] \
+        && [ "$(cat "$WORK/lorax.mode" 2>/dev/null)" = "$LORAX_MODE" ]; then
     echo "==> 1/3: reusing the existing lorax output ($BOOT_ISO). (FORCE_LORAX=1 rebuilds it)"
 else
+rm -f "$WORK/lorax.mode"
 rm -rf "$WORK/lorax"
 echo "==> 1/3: lorax (branded installer)..."
 # The real fedora-logos is EXCLUDED from the Fedora repositories in
@@ -170,6 +182,7 @@ lorax -p "$PRODUCT" -v "$VERSION" -r "$VERSION" -t "$VARIANT" \
     --repo "$REPODIR/fedora.repo" \
     --repo "$REPODIR/herd-local.repo" \
     "$WORK/lorax"
+echo "$LORAX_MODE" > "$WORK/lorax.mode"
 fi
 
 [ -f "$BOOT_ISO" ] || { echo "ERROR: lorax did not produce ${BOOT_ISO}." >&2; exit 1; }
@@ -203,7 +216,7 @@ HERD_LOCAL_OPTS=(--setopt=herd-local.gpgcheck=0)
 dnf -y --releasever="$RELEASEVER" \
     --installroot="$WORK/instroot" --use-host-config \
     --setopt=reposdir="$PAYLOAD_REPODIR" \
-    --repofrompath="herd-local,file://${BRANDING_REPO}" \
+    --repofrompath="herd-local,file://${HERD_LOCAL}" \
     "${HERD_LOCAL_OPTS[@]}" \
     --setopt=install_weak_deps=False \
     --setopt=cachedir="$DNFCACHE" --setopt=keepcache=1 \
@@ -220,16 +233,16 @@ find "$DNFCACHE" -name '*.rpm' -exec cp -n {} "$WORK/repo/" \;
 # repos, autoupdate, upgrade). Does NOT include capivaraos-herd-logos: it is
 # for the installer only (lorax), Provides fedora-logos, and must not enter the
 # installed system's repository. fastfetch comes from Fedora, via the cache.
-cp -n "$BRANDING_REPO"/capivaraos-herd-branding-*.rpm \
-      "$BRANDING_REPO"/capivaraos-herd-hardening-*.rpm \
-      "$BRANDING_REPO"/capivaraos-herd-repos-*.rpm \
-      "$BRANDING_REPO"/capivaraos-herd-autoupdate-*.rpm \
-      "$BRANDING_REPO"/capivaraos-herd-upgrade-*.rpm "$WORK/repo/" 2>/dev/null || true
+cp -n "$HERD_LOCAL"/capivaraos-herd-branding-*.rpm \
+      "$HERD_LOCAL"/capivaraos-herd-hardening-*.rpm \
+      "$HERD_LOCAL"/capivaraos-herd-repos-*.rpm \
+      "$HERD_LOCAL"/capivaraos-herd-autoupdate-*.rpm \
+      "$HERD_LOCAL"/capivaraos-herd-upgrade-*.rpm "$WORK/repo/" 2>/dev/null || true
 # comps (groups) so that the kickstart @core resolves in Anaconda.
-# Looked for in this run's cache first, then the host cache. Without comps,
+# Looked for in this run's own cache only. Without comps,
 # @core does not resolve in Anaconda, so a missing comps file stops the build.
-COMPS_ZST="$(find "$DNFCACHE" /var/cache/libdnf5 -path '*fedora*' -name '*comps-Everything*.xml.zst' 2>/dev/null | head -1)"
-[ -n "$COMPS_ZST" ] || guard_die "Fedora comps not found in ${DNFCACHE} or /var/cache/libdnf5; @core would not resolve in Anaconda."
+COMPS_ZST="$(find "$DNFCACHE" -path '*fedora*' -name '*comps-Everything*.xml.zst' 2>/dev/null | head -1)"
+[ -n "$COMPS_ZST" ] || guard_die "Fedora comps not found in ${DNFCACHE}; @core would not resolve in Anaconda."
 zstd -dc "$COMPS_ZST" > "$WORK/comps.xml"
 createrepo_c -g "$WORK/comps.xml" "$WORK/repo" >/dev/null
 echo "    $(ls "$WORK/repo"/*.rpm 2>/dev/null | wc -l) RPMs in the offline repository."

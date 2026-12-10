@@ -7,8 +7,11 @@
 #      group-writable directory are refused; a root-owned 0755 one is accepted;
 #      guard_root_dir refuses a directory another account created first;
 #   2. Herd packages: signed ones pass; unsigned, tampered, wrong-key and
-#      other-writable ones are refused; HERD_TEST_UNSIGNED=1 skips signatures
-#      but not owner and mode;
+#      other-writable ones are refused, also one whose file name contains
+#      "digests signatures OK"; every refusal prints its reason, also under
+#      set -e; HERD_TEST_UNSIGNED=1 skips signatures but not owner and mode;
+#   2b. the checked copy: root's, indexed; a non-Herd package or one in a
+#      subdirectory of the input is refused;
 #   3. Fedora packages pass with the Fedora key and are refused without it.
 # Does not touch the host. Requires podman. Usage (from the repository root):
 #   ./tests/test-build-guards.sh
@@ -24,7 +27,8 @@ podman run -i --rm \
 set -uo pipefail; export LC_ALL=C
 ok(){ echo "  [OK] $*"; }; fail(){ echo "  [FAIL] $*"; exit 1; }
 # Each guard exits on refusal, so it runs in a subshell.
-refused(){ if ( "$@" ) >/tmp/g.log 2>&1; then fail "accepted: $*"; fi; }
+refused(){ if ( "$@" ) >/tmp/g.log 2>&1; then fail "accepted: $*"; fi
+    grep -q -E 'REFUSED|ERROR' /tmp/g.log || { cat /tmp/g.log; fail "refused without a message: $*"; }; }
 accepted(){ ( "$@" ) >/tmp/g.log 2>&1 || { cat /tmp/g.log; fail "refused: $*"; }; }
 . /src/tools/build-guards.sh
 
@@ -63,6 +67,20 @@ printf '\0' | dd of=/var/tmp/r-bad/capivaraos-herd-a.rpm bs=1 seek=$(( $(stat -c
 refused guard_herd_rpms /var/tmp/r-bad "$P"; ok "tampered package refused"
 mk /var/tmp/r-ow a 'Test Herd'; chmod 0666 /var/tmp/r-ow/capivaraos-herd-a.rpm; refused guard_herd_rpms /var/tmp/r-ow "$P"; ok "other-writable package file refused"
 mkdir -m 0755 /var/tmp/r-empty; refused guard_herd_rpms /var/tmp/r-empty "$P"; ok "directory with no Herd package refused"
+mk /var/tmp/r-name a none; mv /var/tmp/r-name/capivaraos-herd-a.rpm "/var/tmp/r-name/capivaraos-herd-a digests signatures OK.rpm"
+refused guard_herd_rpms /var/tmp/r-name "$P"; ok "unsigned package named to look like a pass refused"
+# Under set -e and outside a test, a refusal still prints its reason.
+( set -e; guard_check_rpms "$FK" -- /var/tmp/r-ok/capivaraos-herd-a.rpm ) >/tmp/g.log 2>&1 && fail "wrong key accepted under set -e"
+grep -q REFUSED /tmp/g.log && grep -q ERROR /tmp/g.log && ok "under set -e a refusal prints REFUSED and ERROR" || { cat /tmp/g.log; fail "no message under set -e"; }
+
+echo "== 2b. checked copy =="
+accepted guard_stage_herd /var/tmp/r-ok /var/tmp/stage1 "$P"
+[ "$(stat -c '%u %a' /var/tmp/stage1)" = "0 755" ] && [ -f /var/tmp/stage1/repodata/repomd.xml ] && ok "copy is root's 0755 and indexed" || fail "copy owner/index"
+mk /var/tmp/r-other a 'Test Herd'; cp /tmp/dl/zstd-*.rpm /var/tmp/r-other/; chmod 0644 /var/tmp/r-other/*.rpm
+refused guard_stage_herd /var/tmp/r-other /var/tmp/stage2 "$P"; ok "non-Herd package in the input refused"
+mk /var/tmp/r-sub a 'Test Herd'; mkdir -m 0755 /var/tmp/r-sub/x; cp /var/tmp/r-ok/capivaraos-herd-a.rpm /var/tmp/r-sub/x/capivaraos-herd-z.rpm
+refused guard_stage_herd /var/tmp/r-sub /var/tmp/stage3 "$P"; ok "package in a subdirectory refused"
+refused guard_stage_herd /var/tmp/r-uns /var/tmp/stage4 "$P"; ok "unsigned package refused in the copy"
 HERD_TEST_UNSIGNED=1 accepted guard_herd_rpms /var/tmp/r-uns "$P"; grep -q 'NOT signature-checked' /tmp/g.log && ok "HERD_TEST_UNSIGNED=1 accepts unsigned, with a warning" || fail "test-mode warning"
 install -d -m 0755 -o other /var/tmp/r-theirs; cp /var/tmp/r-ok/*.rpm /var/tmp/r-theirs/
 HERD_TEST_UNSIGNED=1 refused guard_herd_rpms /var/tmp/r-theirs "$P"; ok "HERD_TEST_UNSIGNED=1 still checks the owner"
