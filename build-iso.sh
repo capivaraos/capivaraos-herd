@@ -59,6 +59,16 @@ PAYLOAD_PKGS=(
     systemd-pam kmscon cryptsetup
 )
 
+# Bootloader packages for an offline install. They are not @core dependencies,
+# and they differ per architecture: x86_64 boots by BIOS or UEFI, aarch64 by
+# UEFI only. osbuild and lorax build for the host architecture, so an aarch64
+# ISO is built on an aarch64 host.
+case "$ARCH" in
+    x86_64)  BOOT_PKGS=(grub2-pc grub2-pc-modules grub2-efi-x64 grub2-efi-x64-modules shim-x64) ;;
+    aarch64) BOOT_PKGS=(grub2-efi-aa64 grub2-efi-aa64-modules shim-aa64) ;;
+    *) echo "ERROR: unsupported architecture ${ARCH} (x86_64 or aarch64)." >&2; exit 1 ;;
+esac
+
 echo "==> Herd by CapivaraOS installer ISO ${VERSION} (${ARCH})"
 
 # ── Sanity checks ────────────────────────────────────────────────────────────
@@ -167,7 +177,7 @@ dnf -y --releasever="$RELEASEVER" \
     --setopt=cachedir="$DNFCACHE" --setopt=keepcache=1 \
     install --downloadonly \
     @core NetworkManager kernel dracut \
-    grub2-pc grub2-pc-modules grub2-efi-x64 grub2-efi-x64-modules shim-x64 \
+    "${BOOT_PKGS[@]}" \
     grub2-tools grub2-tools-minimal grub2-tools-extra efibootmgr \
     lvm2 mdadm dosfstools xfsprogs e2fsprogs btrfs-progs \
     "${PAYLOAD_PKGS[@]}"
