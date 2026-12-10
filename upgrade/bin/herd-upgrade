@@ -122,11 +122,26 @@ herd_repo_ready() {
 # Capacidade de snapshot: snapper/btrfs (automático) ou LVM (manual/reportado).
 ROOT_FSTYPE="$(findmnt -no FSTYPE / 2>/dev/null || echo '?')"
 ROOT_SRC="$(findmnt -no SOURCE / 2>/dev/null || echo '?')"
+# findmnt adds "[/subvolume]" to the source of a btrfs subvolume. The device
+# alone is what lsblk, lvs and the lvcreate example need.
+ROOT_DEV="${ROOT_SRC%%\[*}"
 SNAP_MODE=none
+# Is the root a logical volume? lsblk reads the device type from sysfs, so the
+# answer is the same with or without root. `lvs` needs root and fails for a
+# normal user, so it is only the fallback when lsblk is missing.
+root_is_lvm() {
+    case "$ROOT_DEV" in /dev/*) ;; *) return 1 ;; esac
+    if command -v lsblk >/dev/null 2>&1; then
+        [ "$(lsblk -ndo TYPE "$ROOT_DEV" 2>/dev/null)" = lvm ]
+    else
+        command -v lvs >/dev/null 2>&1 \
+            && lvs --noheadings -o lv_name "$ROOT_DEV" >/dev/null 2>&1
+    fi
+}
 if [ "$ROOT_FSTYPE" = btrfs ] && command -v snapper >/dev/null 2>&1 \
    && snapper list-configs 2>/dev/null | grep -qw root; then
     SNAP_MODE=snapper
-elif command -v lvs >/dev/null 2>&1 && lvs --noheadings -o lv_name "$ROOT_SRC" >/dev/null 2>&1; then
+elif root_is_lvm; then
     SNAP_MODE=lvm
 fi
 
@@ -177,7 +192,7 @@ preflight() {
         none)    echo "sem snapshot (raiz não é btrfs+snapper nem LVM). Faça backup antes." ;;
     esac
     if [ "$SNAP_MODE" = lvm ]; then
-        echo "        Ex.: sudo lvcreate -s -n root_pre_f$TARGET -L 5G $ROOT_SRC"
+        echo "        Ex.: sudo lvcreate -s -n root_pre_f$TARGET -L 5G $ROOT_DEV"
         echo "        (rollback: lvconvert --merge, depois reiniciar)."
     fi
 
@@ -196,7 +211,7 @@ maybe_snapshot() {
         lvm)
             echo "==> Raiz em LVM: snapshot automático não é feito (rollback de LVM exige"
             echo "    merge no reboot). Se quiser proteção, crie o snapshot manual ANTES:"
-            echo "      sudo lvcreate -s -n root_pre_f$TARGET -L 5G $ROOT_SRC" ;;
+            echo "      sudo lvcreate -s -n root_pre_f$TARGET -L 5G $ROOT_DEV" ;;
         none)
             echo "==> Sem storage de snapshot compatível — nenhum snapshot criado." ;;
     esac

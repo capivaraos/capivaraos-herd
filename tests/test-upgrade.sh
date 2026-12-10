@@ -11,6 +11,7 @@
 #   4. RELEASES: with a local file:// repository holding capivaraos-herd-repos
 #      for the target release, `check` passes the pre-flight (exit 0);
 #   5. `download` with a failed pre-flight stops before touching dnf.
+#   6. a root on LVM is reported as LVM when the check runs as a normal user.
 #
 # Signature checks (gpgcheck/repo_gpgcheck) are covered by
 # test-repo-signing.sh; the local repository here is unsigned on purpose, to
@@ -115,5 +116,50 @@ expect_fail herd-upgrade download --to "$TGT" --yes
 grep -qi 'pré-voo reprovado\|Upgrade abortado' /tmp/ef.log && ok "download stopped at the pre-flight (nothing downloaded)" \
   || { cat /tmp/ef.log; fail "expected a stop at the pre-flight"; }
 
-echo; echo "== RESULT: upgrade OK (build+install, guards, fail-closed, release, safe stop) =="
+echo "== 6. LVM root detected without root privileges =="
+# A container has no LVM, so findmnt and lsblk are replaced by stubs earlier in
+# PATH. The lvs stub fails, as the real one does for a normal user: the answer
+# must come from lsblk. The check runs as nobody.
+mkdir -p /tmp/stub
+cat >/tmp/stub/findmnt <<'STUB'
+#!/bin/sh
+case "$*" in *FSTYPE*) echo "${STUB_FSTYPE}" ;; *SOURCE*) echo "${STUB_SOURCE}" ;; esac
+STUB
+# lsblk answers "lvm" only for /dev/mapper/vg-root and records the device it
+# was asked about, so the test also sees that "[/subvolume]" was removed.
+cat >/tmp/stub/lsblk <<'STUB'
+#!/bin/sh
+for a; do last="$a"; done
+echo "$last" >/tmp/lsblk-arg
+[ "$last" = /dev/mapper/vg-root ] && echo lvm || echo part
+STUB
+printf '#!/bin/sh\nexit 5\n' >/tmp/stub/lvs
+chmod 0755 /tmp/stub/*
+chmod 1777 /tmp
+# The repository still points at the missing path from section 5, so every
+# check below fails the pre-flight: exit 1 comes from the repository gate,
+# whatever the snapshot line says.
+as_nobody(){ rm -f /tmp/lsblk-arg; rc=0; setpriv --reuid=65534 --regid=65534 --clear-groups \
+  env PATH="/tmp/stub:$PATH" HOME=/tmp "$@" >/tmp/l.log 2>&1 || rc=$?; }
+as_nobody env STUB_FSTYPE=xfs STUB_SOURCE=/dev/mapper/vg-root herd-upgrade check --to "$TGT"
+grep -q 'raiz em LVM' /tmp/l.log && ok "LVM root reported as LVM for a normal user" \
+  || { cat /tmp/l.log; fail "LVM root not detected without root"; }
+[ "$rc" -eq 1 ] && ok "exit status still set by the repository gate (1)" \
+  || { cat /tmp/l.log; fail "check exited $rc, expected 1"; }
+as_nobody env STUB_FSTYPE=btrfs STUB_SOURCE='/dev/mapper/vg-root[/root]' herd-upgrade check --to "$TGT"
+grep -q 'raiz em LVM' /tmp/l.log && ok "btrfs subvolume on LVM (no snapper) reported as LVM" \
+  || { cat /tmp/l.log; fail "btrfs subvolume on LVM not detected"; }
+grep 'lvcreate' /tmp/l.log | grep -q '\[' && { cat /tmp/l.log; fail "lvcreate example keeps the [/subvolume] suffix"; }
+grep -q 'lvcreate .* /dev/mapper/vg-root$' /tmp/l.log && ok "lvcreate example names the device only" \
+  || { cat /tmp/l.log; fail "lvcreate example does not name /dev/mapper/vg-root"; }
+as_nobody env STUB_FSTYPE=ext4 STUB_SOURCE=/dev/vda4 herd-upgrade check --to "$TGT"
+grep -q 'sem snapshot' /tmp/l.log && ok "partition root reported as not LVM" \
+  || { cat /tmp/l.log; fail "plain partition misreported"; }
+as_nobody env STUB_FSTYPE=btrfs STUB_SOURCE='/dev/vda3[/root]' herd-upgrade check --to "$TGT"
+grep -q 'sem snapshot' /tmp/l.log && ok "btrfs subvolume source (no snapper) reported as not LVM" \
+  || { cat /tmp/l.log; fail "btrfs subvolume source misreported"; }
+[ "$(cat /tmp/lsblk-arg 2>/dev/null)" = /dev/vda3 ] && ok "lsblk asked about /dev/vda3, without [/root]" \
+  || fail "lsblk was asked about '$(cat /tmp/lsblk-arg 2>/dev/null)'"
+
+echo; echo "== RESULT: upgrade OK (build+install, guards, fail-closed, release, safe stop, LVM check) =="
 EOS

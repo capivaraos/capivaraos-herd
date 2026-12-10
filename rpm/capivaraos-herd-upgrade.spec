@@ -17,7 +17,7 @@ Name:           capivaraos-herd-upgrade
 Version:        2.0.0
 # ".herd" suffix: same convention as the other spins (avoids NEVRA collisions
 # in a shared ~/rpmbuild).
-Release:        2%{?dist}.herd
+Release:        3%{?dist}.herd
 Summary:        Upgrade de versão in-place (dnf5 system-upgrade) do CapivaraOS Herd
 
 License:        GPL-3.0-or-later
@@ -40,9 +40,9 @@ próxima versão SEM formatar, usando a transação offline do dnf5
 (`dnf5 system-upgrade`). Segue a marca de auditabilidade: por padrão só faz
 verificação (pré-voo); baixar e reiniciar são passos explícitos e separados; o
 pré-voo FALHA FECHADA se o repositório assinado do Herd ainda não existir para a
-versão de destino (para não deixar os pacotes do Herd para trás); e, se o
-administrador tiver configurado o Snapper numa raiz btrfs, tira um snapshot
-antes do download (o Herd não instala o Snapper; nos demais casos, faça backup).
+versão de destino (para não deixar os pacotes do Herd para trás). Se a raiz
+estiver em LVM, o pré-voo mostra o comando para criar um snapshot manual antes
+do download; em qualquer caso, faça backup antes do upgrade.
 O repositório do Herd é configurado com gpgcheck e repo_gpgcheck.
 
 %install
@@ -52,6 +52,12 @@ install -D -m 0755 %{SOURCE0} %{buildroot}%{_bindir}/herd-upgrade
 %{_bindir}/herd-upgrade
 
 %changelog
+* Thu Dec 10 2026 CapivaraOS <capivaraos-bot@users.noreply.github.com> - 2.0.0-3.herd
+- The pre-flight check detects a root on LVM without root privileges; as a
+  normal user it reported an LVM root as not LVM.
+- Package description lists only tested behaviour: the manual LVM snapshot
+  command and the advice to back up.
+
 * Wed Nov 18 2026 CapivaraOS <capivaraos-bot@users.noreply.github.com> - 2.0.0-2.herd
 - Package description and changelog text revised. No functional change.
 
