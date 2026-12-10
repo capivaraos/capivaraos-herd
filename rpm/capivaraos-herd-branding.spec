@@ -9,7 +9,7 @@ Name:           capivaraos-herd-branding
 Version:        2.0.0
 # ".herd" suffix, as in the other Herd packages: keeps the NEVRA apart from
 # the other editions' packages in a shared ~/rpmbuild.
-Release:        3%{?dist}.herd
+Release:        4%{?dist}.herd
 Summary:        Identidade (os-release, issue, motd, Cockpit) do CapivaraOS HERD Community
 
 # Code (os-release/issue/motd, BLS script) under GPLv3; the Cockpit logo artwork
@@ -174,6 +174,11 @@ sh %{_datadir}/capivaraos-herd/fix-bls-titles.sh 2>/dev/null || true
 %{_sysconfdir}/xdg/fastfetch/
 
 %changelog
+* Thu Dec 10 2026 CapivaraOS <capivaraos-bot@users.noreply.github.com> - 2.0.0-4.herd
+- Herd 2.0.1: os-release, /etc/issue and the login message name the system
+  version 2.0.1 (VERSION, PRETTY_NAME and CPE_NAME). The other Herd packages
+  keep their own versions.
+
 * Wed Nov 18 2026 CapivaraOS <capivaraos-bot@users.noreply.github.com> - 2.0.0-3.herd
 - Changelog text revised. No functional change.
 
