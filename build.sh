@@ -114,15 +114,20 @@ FEDORA_REPOS_JSON="/usr/share/osbuild-composer/repositories/fedora-45.json"
 OVERRIDE_JSON="/etc/osbuild-composer/repositories/fedora-45.json"
 [ -f "$FEDORA_REPOS_JSON" ] || { echo "ERROR: $FEDORA_REPOS_JSON not found" >&2; exit 1; }
 NEW_JSON="$(mktemp)"
-python3 -I - "$FEDORA_REPOS_JSON" > "$NEW_JSON" <<'PY'
+# Only the host architecture is changed and checked (osbuild composes for the
+# host): newer osbuild-composer lists riscv64 with no signature check, and the
+# other architectures are copied as they are.
+python3 -I - "$FEDORA_REPOS_JSON" "$ARCH" > "$NEW_JSON" <<'PY'
 import copy, json, sys
 data = json.load(open(sys.argv[1]))
-for arch, repos in data.items():
-    base = next(r for r in repos if r.get("name") == "fedora")
-    if not base.get("check_gpg") or not base.get("gpgkey"):
-        sys.exit(f"fedora repository for {arch} has no signature check")
-    if any(r.get("name") == "updates" for r in repos):
-        continue
+arch = sys.argv[2]
+repos = data.get(arch)
+if not repos:
+    sys.exit(f"no fedora-45 repositories for {arch}")
+base = next(r for r in repos if r.get("name") == "fedora")
+if not base.get("check_gpg") or not base.get("gpgkey"):
+    sys.exit(f"fedora repository for {arch} has no signature check")
+if not any(r.get("name") == "updates" for r in repos):
     upd = copy.deepcopy(base)
     upd["name"] = "updates"
     upd["metalink"] = (
