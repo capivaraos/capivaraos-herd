@@ -32,7 +32,8 @@ sudo herd-upgrade run --to 46
 ```
 
 Options: `--to N` (or `--releasever N`) sets the target; `--no-snapshot`
-skips the snapshot step; `-y`/`--yes` skips the reboot confirmation;
+skips the backup note before the download (kept so existing scripts still
+run; no snapshot is taken either way); `-y`/`--yes` skips the reboot confirmation;
 `--allow-missing-herd-repo` lets `download` and `run` continue past a failed
 repository check.
 
@@ -52,22 +53,19 @@ repository check.
    refusing tampered metadata. The upgrade transaction itself is not tested.
 4. **Free space.** It warns when `/var/cache` has less than 5 GiB free. This is
    a warning, not a refusal.
-5. **Snapshot when the storage allows it.** Herd does not install or
-   configure Snapper or LVM snapshots.
-   - Btrfs root where the administrator set up Snapper with a `root` config:
-     a Snapper snapshot is taken before the download. If the snapshot fails,
-     the tool warns and continues.
-   - Root on LVM: no automatic snapshot. It prints the `lvcreate -s` command to
-     run by hand.
-   - Anything else, such as the ext4 root of the Herd 2.0 qcow2 image: no
-     snapshot. Take a backup first.
+5. **No snapshot is taken.** Take a backup before the upgrade; recovery is
+   from backup.
+   - Root on LVM: the pre-flight also prints an optional `lvcreate -s`
+     command that uses the free space left in the volume group. A snapshot that
+     fills up during the upgrade becomes invalid.
+   - Anything else, such as the ext4 root of the Herd 2.0 qcow2 image: only
+     the backup advice.
 
 ## Rollback
 
-- **Snapper:** see the Snapper documentation.
-- **LVM:** the pre-flight prints the hint `lvconvert --merge` on the snapshot
-  you created, then reboot. This path is not tested.
-- **No snapshot:** restore from backup.
+- **From backup:** restore the backup taken before the upgrade.
+- **LVM snapshot you created by hand:** the pre-flight prints the hint
+  `lvconvert --merge` on that snapshot, then reboot. This path is not tested.
 
 ## Packaging
 

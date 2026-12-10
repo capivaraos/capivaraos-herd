@@ -11,7 +11,8 @@
 #   4. RELEASES: with a local file:// repository holding capivaraos-herd-repos
 #      for the target release, `check` passes the pre-flight (exit 0);
 #   5. `download` with a failed pre-flight stops before touching dnf.
-#   6. a root on LVM is reported as LVM when the check runs as a normal user.
+#   6. a root on LVM is reported as LVM when the check runs as a normal user;
+#   7. no snapshot is ever taken, even on btrfs with a Snapper root config.
 #
 # Signature checks (gpgcheck/repo_gpgcheck) are covered by
 # test-repo-signing.sh; the local repository here is unsigned on purpose, to
@@ -147,19 +148,47 @@ grep -q 'raiz em LVM' /tmp/l.log && ok "LVM root reported as LVM for a normal us
 [ "$rc" -eq 1 ] && ok "exit status still set by the repository gate (1)" \
   || { cat /tmp/l.log; fail "check exited $rc, expected 1"; }
 as_nobody env STUB_FSTYPE=btrfs STUB_SOURCE='/dev/mapper/vg-root[/root]' herd-upgrade check --to "$TGT"
-grep -q 'raiz em LVM' /tmp/l.log && ok "btrfs subvolume on LVM (no snapper) reported as LVM" \
+grep -q 'raiz em LVM' /tmp/l.log && ok "btrfs subvolume on LVM reported as LVM" \
   || { cat /tmp/l.log; fail "btrfs subvolume on LVM not detected"; }
 grep 'lvcreate' /tmp/l.log | grep -q '\[' && { cat /tmp/l.log; fail "lvcreate example keeps the [/subvolume] suffix"; }
 grep -q 'lvcreate .* /dev/mapper/vg-root$' /tmp/l.log && ok "lvcreate example names the device only" \
   || { cat /tmp/l.log; fail "lvcreate example does not name /dev/mapper/vg-root"; }
 as_nobody env STUB_FSTYPE=ext4 STUB_SOURCE=/dev/vda4 herd-upgrade check --to "$TGT"
-grep -q 'sem snapshot' /tmp/l.log && ok "partition root reported as not LVM" \
+grep -q '\[snapshot\] nenhum snapshot' /tmp/l.log && ok "partition root reported as not LVM" \
   || { cat /tmp/l.log; fail "plain partition misreported"; }
 as_nobody env STUB_FSTYPE=btrfs STUB_SOURCE='/dev/vda3[/root]' herd-upgrade check --to "$TGT"
-grep -q 'sem snapshot' /tmp/l.log && ok "btrfs subvolume source (no snapper) reported as not LVM" \
+grep -q '\[snapshot\] nenhum snapshot' /tmp/l.log && ok "btrfs subvolume source reported as not LVM" \
   || { cat /tmp/l.log; fail "btrfs subvolume source misreported"; }
 [ "$(cat /tmp/lsblk-arg 2>/dev/null)" = /dev/vda3 ] && ok "lsblk asked about /dev/vda3, without [/root]" \
   || fail "lsblk was asked about '$(cat /tmp/lsblk-arg 2>/dev/null)'"
 
-echo; echo "== RESULT: upgrade OK (build+install, guards, fail-closed, release, safe stop, LVM check) =="
+echo "== 7. no snapshot is taken, even on btrfs with a Snapper root config =="
+# snapper and dnf5 stubs record any call. The download runs as root, past the
+# failed repository check (--allow-missing-herd-repo), up to the dnf5 call.
+cat >/tmp/stub/snapper <<'STUB'
+#!/bin/sh
+[ "$1" = list-configs ] && { echo "root | /"; exit 0; }
+echo "$*" >>/tmp/snapper-calls
+STUB
+cat >/tmp/stub/dnf5 <<'STUB'
+#!/bin/sh
+echo "$*" >>/tmp/dnf5-calls
+STUB
+chmod 0755 /tmp/stub/snapper /tmp/stub/dnf5
+rm -f /tmp/snapper-calls /tmp/dnf5-calls
+env PATH="/tmp/stub:$PATH" STUB_FSTYPE=btrfs STUB_SOURCE='/dev/vda3[/root]' \
+  herd-upgrade download --to "$TGT" --allow-missing-herd-repo >/tmp/s.log 2>&1 || true
+grep -q 'system-upgrade download' /tmp/dnf5-calls 2>/dev/null && ok "download reached the dnf5 step" \
+  || { cat /tmp/s.log; fail "download did not reach dnf5"; }
+[ ! -e /tmp/snapper-calls ] && ok "snapper never called (no snapshot created)" \
+  || { cat /tmp/snapper-calls; fail "snapper was called"; }
+grep -q 'Nenhum snapshot é feito' /tmp/s.log && ok "download says no snapshot is taken" \
+  || { cat /tmp/s.log; fail "no-snapshot notice missing"; }
+env PATH="/tmp/stub:$PATH" STUB_FSTYPE=xfs STUB_SOURCE=/dev/mapper/vg-root \
+  herd-upgrade download --to "$TGT" --allow-missing-herd-repo --no-snapshot >/tmp/s.log 2>&1 || true
+grep -q 'system-upgrade download' /tmp/dnf5-calls && ! grep -q 'Nenhum snapshot é feito' /tmp/s.log \
+  && ok "--no-snapshot accepted; skips the note before the download" \
+  || { cat /tmp/s.log; fail "--no-snapshot"; }
+
+echo; echo "== RESULT: upgrade OK (build+install, guards, fail-closed, release, safe stop, LVM check, no snapshot) =="
 EOS

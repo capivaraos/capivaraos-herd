@@ -4,7 +4,8 @@
 # `dnf5 system-upgrade` (transação offline no reboot) pensado para o servidor
 # headless: pré-voo com FALHA FECHADA (recusa se o nosso repo assinado ainda não
 # existir para a versão de destino), download e reboot como passos SEPARADOS e
-# explícitos, e snapshot pré-upgrade quando o storage suporta.
+# explícitos. No snapshot is taken; with the root on LVM it prints an optional
+# manual snapshot command.
 #
 # Complements the signed repository and automatic updates: besides receiving
 # continuous fixes, an installed Herd can move to the NEXT VERSION without
@@ -55,8 +56,10 @@ install -D -m 0755 %{SOURCE0} %{buildroot}%{_bindir}/herd-upgrade
 * Thu Dec 10 2026 CapivaraOS <capivaraos-bot@users.noreply.github.com> - 2.0.0-3.herd
 - The pre-flight check detects a root on LVM without root privileges; as a
   normal user it reported an LVM root as not LVM.
-- Package description lists only tested behaviour: the manual LVM snapshot
-  command and the advice to back up.
+- The automatic Snapper snapshot on a btrfs root is removed; recovery is from
+  backup. --no-snapshot is still accepted.
+- The optional LVM snapshot command uses the free space of the volume group
+  (-l 100%FREE), which fits the default ISO layout.
 
 * Wed Nov 18 2026 CapivaraOS <capivaraos-bot@users.noreply.github.com> - 2.0.0-2.herd
 - Package description and changelog text revised. No functional change.
