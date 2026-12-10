@@ -126,13 +126,13 @@ cat >/tmp/stub/findmnt <<'STUB'
 #!/bin/sh
 case "$*" in *FSTYPE*) echo "${STUB_FSTYPE}" ;; *SOURCE*) echo "${STUB_SOURCE}" ;; esac
 STUB
-# lsblk answers "lvm" only for /dev/mapper/vg-root and records the device it
+# lsblk answers "lvm" only for /dev/mapper/* and records the device it
 # was asked about, so the test also sees that "[/subvolume]" was removed.
 cat >/tmp/stub/lsblk <<'STUB'
 #!/bin/sh
 for a; do last="$a"; done
 echo "$last" >/tmp/lsblk-arg
-[ "$last" = /dev/mapper/vg-root ] && echo lvm || echo part
+case "$last" in /dev/mapper/*) echo lvm ;; *) echo part ;; esac
 STUB
 printf '#!/bin/sh\nexit 5\n' >/tmp/stub/lvs
 chmod 0755 /tmp/stub/*
@@ -151,8 +151,13 @@ as_nobody env STUB_FSTYPE=btrfs STUB_SOURCE='/dev/mapper/vg-root[/root]' herd-up
 grep -q 'raiz em LVM' /tmp/l.log && ok "btrfs subvolume on LVM reported as LVM" \
   || { cat /tmp/l.log; fail "btrfs subvolume on LVM not detected"; }
 grep 'lvcreate' /tmp/l.log | grep -q '\[' && { cat /tmp/l.log; fail "lvcreate example keeps the [/subvolume] suffix"; }
-grep -q 'lvcreate .* /dev/mapper/vg-root$' /tmp/l.log && ok "lvcreate example names the device only" \
-  || { cat /tmp/l.log; fail "lvcreate example does not name /dev/mapper/vg-root"; }
+grep -q 'lvcreate -s -n root_pre_f[0-9]* -l 100%FREE /dev/mapper/vg-root$' /tmp/l.log && ok "lvcreate example: 100%FREE, device only" \
+  || { cat /tmp/l.log; fail "lvcreate example does not match"; }
+grep -q 'lvremove -y vg/root_pre_f[0-9]*$' /tmp/l.log && ok "lvremove example names vg/root_pre_fN" \
+  || { cat /tmp/l.log; fail "lvremove example does not match"; }
+as_nobody env STUB_FSTYPE=xfs STUB_SOURCE=/dev/mapper/my--vg-root herd-upgrade check --to "$TGT"
+grep -q 'lvremove -y my-vg/root_pre_f[0-9]*$' /tmp/l.log && ok "volume group name with a dash read correctly" \
+  || { cat /tmp/l.log; fail "volume group with a dash misread"; }
 as_nobody env STUB_FSTYPE=ext4 STUB_SOURCE=/dev/vda4 herd-upgrade check --to "$TGT"
 grep -q '\[snapshot\] nenhum snapshot' /tmp/l.log && ok "partition root reported as not LVM" \
   || { cat /tmp/l.log; fail "plain partition misreported"; }
@@ -184,9 +189,12 @@ grep -q 'system-upgrade download' /tmp/dnf5-calls 2>/dev/null && ok "download re
   || { cat /tmp/snapper-calls; fail "snapper was called"; }
 grep -q 'Nenhum snapshot é feito' /tmp/s.log && ok "download says no snapshot is taken" \
   || { cat /tmp/s.log; fail "no-snapshot notice missing"; }
+[ "$(grep -c 'lvcreate' /tmp/s.log)" -le 1 ] && ok "snapshot advice printed once" \
+  || { cat /tmp/s.log; fail "snapshot advice repeated"; }
+rm -f /tmp/dnf5-calls; rc=0
 env PATH="/tmp/stub:$PATH" STUB_FSTYPE=xfs STUB_SOURCE=/dev/mapper/vg-root \
-  herd-upgrade download --to "$TGT" --allow-missing-herd-repo --no-snapshot >/tmp/s.log 2>&1 || true
-grep -q 'system-upgrade download' /tmp/dnf5-calls && ! grep -q 'Nenhum snapshot é feito' /tmp/s.log \
+  herd-upgrade download --to "$TGT" --allow-missing-herd-repo --no-snapshot >/tmp/s.log 2>&1 || rc=$?
+[ "$rc" -eq 0 ] && grep -q 'system-upgrade download' /tmp/dnf5-calls && ! grep -q 'Nenhum snapshot é feito' /tmp/s.log \
   && ok "--no-snapshot accepted; skips the note before the download" \
   || { cat /tmp/s.log; fail "--no-snapshot"; }
 

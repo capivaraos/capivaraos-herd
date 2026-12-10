@@ -59,7 +59,9 @@ install -D -m 0755 %{SOURCE0} %{buildroot}%{_bindir}/herd-upgrade
 - The automatic Snapper snapshot on a btrfs root is removed; recovery is from
   backup. --no-snapshot is still accepted.
 - The optional LVM snapshot command uses the free space of the volume group
-  (-l 100%FREE), which fits the default ISO layout.
+  (-l 100%%FREE, which fits the default ISO layout), is advised
+  after the download and before the reboot, and comes with the lvremove
+  command to run after a successful upgrade.
 
 * Wed Nov 18 2026 CapivaraOS <capivaraos-bot@users.noreply.github.com> - 2.0.0-2.herd
 - Package description and changelog text revised. No functional change.

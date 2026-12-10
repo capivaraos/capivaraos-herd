@@ -56,8 +56,11 @@ repository check.
 5. **No snapshot is taken.** Take a backup before the upgrade; recovery is
    from backup.
    - Root on LVM: the pre-flight also prints an optional `lvcreate -s`
-     command that uses the free space left in the volume group. A snapshot that
-     fills up during the upgrade becomes invalid.
+     command, to run after `download` and before `reboot`. It uses the free
+     space left in the volume group, so `lvextend` fails while the snapshot
+     exists. A snapshot that fills up during the upgrade becomes invalid.
+     After a successful upgrade, remove it with the `lvremove` command the
+     pre-flight prints.
    - Anything else, such as the ext4 root of the Herd 2.0 qcow2 image: only
      the backup advice.
 
@@ -65,7 +68,9 @@ repository check.
 
 - **From backup:** restore the backup taken before the upgrade.
 - **LVM snapshot you created by hand:** the pre-flight prints the hint
-  `lvconvert --merge` on that snapshot, then reboot. This path is not tested.
+  `lvconvert --merge` on that snapshot, then reboot. `/boot` is not on LVM and
+  keeps the new kernel, so pick the previous kernel in the boot menu. This
+  path is not tested.
 
 ## Packaging
 
