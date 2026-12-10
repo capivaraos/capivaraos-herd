@@ -35,7 +35,7 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=tools/build-guards.sh
 . "$SCRIPT_DIR/tools/build-guards.sh"
 BLUEPRINT_TOML="$SCRIPT_DIR/blueprints/capivaraos-herd.toml"

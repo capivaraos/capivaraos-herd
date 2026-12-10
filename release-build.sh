@@ -26,7 +26,7 @@
 # =============================================================================
 set -euo pipefail
 
-REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 ARCH="$(uname -m)"
 cd "$REPO_DIR"
 
@@ -51,8 +51,16 @@ for d in "$REPO_DIR" "$REPO_DIR/.git"; do
     [ ! -L "$d" ] && [ "$(stat -c %u "$d")" = 0 ] && [ -z "$(find "$d" -maxdepth 0 -perm /022)" ] \
         || { echo "ERROR: $d must be owned by root and not writable by others: build a release from a root-owned clone of the tag." >&2; exit 1; }
 done
-[ -z "$(find "$REPO_DIR" ! -user 0 -print -quit)" ] \
-    || { echo "ERROR: the clone holds files not owned by root." >&2; exit 1; }
+[ -z "$(find "$REPO_DIR" \( ! -user 0 -o -perm /022 \) ! -type l -print -quit)" ] \
+    || { echo "ERROR: the clone holds files not owned by root or writable by others." >&2; exit 1; }
+# Every parent directory is root's, or sticky (like /tmp), so no other
+# account can move the clone away during the build.
+d="$REPO_DIR"
+while [ "$d" != / ]; do
+    d="$(dirname "$d")"
+    [ "$(stat -c %u "$d")" = 0 ] && { [ -z "$(find "$d" -maxdepth 0 -perm /022)" ] || [ -k "$d" ]; } \
+        || { echo "ERROR: $d (a parent of the clone) can be changed by another account." >&2; exit 1; }
+done
 
 # git runs as root here: trust this checkout only for these two commands and
 # turn off fsmonitor, so a setting in .git/config runs nothing as root.
