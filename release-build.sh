@@ -19,13 +19,14 @@
 # RPMs are noarch, so the same files serve both architectures. This script
 # only does the part that needs root.
 #
-# Usage (in a terminal with sudo):
-#   cd <repository root> && sudo ./release-build.sh
+# Run from a clone of the release tag that only root can change (for example
+# sudo git clone --branch <tag> <url> /root/herd-release); the outputs in
+# out/ stay root's, readable by all. Usage:
+#   cd <that clone> && sudo ./release-build.sh
 # =============================================================================
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OWNER="${SUDO_USER:-${OWNER:-$(id -un)}}"
 ARCH="$(uname -m)"
 cd "$REPO_DIR"
 
@@ -44,6 +45,15 @@ VERSION="$(awk -F'"' '/^version[[:space:]]*=/{print $2; exit}' blueprints/capiva
 # the commit is written next to the checksums, so the x86_64 and aarch64
 # builds can be compared before the joined SHA256SUMS is signed.
 [ -z "${HERD_TEST_UNSIGNED:-}" ] || { echo "ERROR: HERD_TEST_UNSIGNED is set; a release build checks every signature." >&2; exit 1; }
+# Built from a clone that only root can change: the scripts, keys and
+# kickstart are read as root during the whole build.
+for d in "$REPO_DIR" "$REPO_DIR/.git"; do
+    [ ! -L "$d" ] && [ "$(stat -c %u "$d")" = 0 ] && [ -z "$(find "$d" -maxdepth 0 -perm /022)" ] \
+        || { echo "ERROR: $d must be owned by root and not writable by others: build a release from a root-owned clone of the tag." >&2; exit 1; }
+done
+[ -z "$(find "$REPO_DIR" ! -user 0 -print -quit)" ] \
+    || { echo "ERROR: the clone holds files not owned by root." >&2; exit 1; }
+
 # git runs as root here: trust this checkout only for these two commands and
 # turn off fsmonitor, so a setting in .git/config runs nothing as root.
 rgit() { GIT_OPTIONAL_LOCKS=0 git -c safe.directory="$REPO_DIR" -c core.fsmonitor=false -C "$REPO_DIR" "$@"; }
@@ -67,20 +77,23 @@ FORCE_LORAX=1 FORCE_REPO=1 ./build-iso.sh
 echo "########## cleanup: remove the osbuild ISO (not a release image) ##########"
 rm -f "$REPO_DIR/out/CapivaraOS-HERD-${VERSION}-${ARCH}.iso"
 
-echo "########## 3/3: owner and checksums ##########"
-chown -R "$OWNER":"$OWNER" "$REPO_DIR/out"
+echo "########## 3/3: checksums ##########"
 cd "$REPO_DIR/out"
+# The qcow2 and the ISO were built from the same Herd packages.
+cmp -s .herd-inputs-qcow2.sha256 /var/tmp/herd-iso/herd-local.sha256 \
+    || { echo "ERROR: the qcow2 and the ISO were built from different Herd packages." >&2; exit 1; }
+rm -f .herd-inputs-qcow2.sha256
 sha256sum "$QCOW2" "$ISO" > "$SUMS"
 {
     printf 'version %s\narch %s\ncommit %s\n' "$VERSION" "$ARCH" "$COMMIT"
     # The Herd packages the ISO was built from (the checked copy) and the
     # keys they were checked with: the two architectures must match.
-    ( cd /var/tmp/herd-iso/herd-local && sha256sum capivaraos-herd-*.rpm ) | sed 's/^/herd-rpm /'
+    sed 's/^/herd-rpm /' /var/tmp/herd-iso/herd-local.sha256
     for k in keys/RPM-GPG-KEY-capivaraos-herd keys/RPM-GPG-KEY-capivaraos-herd-reserve; do
         printf 'key %s %s\n' "$(sha256sum "$REPO_DIR/$k" | cut -d' ' -f1)" "$k"
     done
 } > "$SOURCE"
-chown "$OWNER":"$OWNER" "$SUMS" "$SOURCE"
+chmod 0644 "$QCOW2" "$ISO" "$SUMS" "$SOURCE"
 
 echo
 echo "==> Release images:"

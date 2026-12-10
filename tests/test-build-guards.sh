@@ -10,7 +10,9 @@
 #      other-writable ones are refused, also one whose file name contains
 #      "digests signatures OK"; every refusal prints its reason, also under
 #      set -e; HERD_TEST_UNSIGNED=1 skips signatures but not owner and mode;
-#   2b. the checked copy: root's, indexed; a non-Herd package or one in a
+#   2b. the checked copy: root's, indexed, hashes listed, removed after a
+#      refusal; a symlink to a root-only file and a FIFO are refused and not
+#      read; a non-Herd package or one in a
 #      subdirectory of the input is refused;
 #   3. Fedora packages pass with the Fedora key and are refused without it.
 # Does not touch the host. Requires podman. Usage (from the repository root):
@@ -32,7 +34,7 @@ refused(){ if ( "$@" ) >/tmp/g.log 2>&1; then fail "accepted: $*"; fi
 accepted(){ ( "$@" ) >/tmp/g.log 2>&1 || { cat /tmp/g.log; fail "refused: $*"; }; }
 . /src/tools/build-guards.sh
 
-dnf -q install -y rpm-sign gnupg2 createrepo_c util-linux >/dev/null 2>&1
+dnf -q install -y rpm-sign gnupg2 createrepo_c util-linux python3 >/dev/null 2>&1
 useradd -m other
 FK="$(guard_fedora_key 45)"
 
@@ -81,12 +83,29 @@ refused guard_stage_herd /var/tmp/r-other /var/tmp/stage2 "$P"; ok "non-Herd pac
 mk /var/tmp/r-sub a 'Test Herd'; mkdir -m 0755 /var/tmp/r-sub/x; cp /var/tmp/r-ok/capivaraos-herd-a.rpm /var/tmp/r-sub/x/capivaraos-herd-z.rpm
 refused guard_stage_herd /var/tmp/r-sub /var/tmp/stage3 "$P"; ok "package in a subdirectory refused"
 refused guard_stage_herd /var/tmp/r-uns /var/tmp/stage4 "$P"; ok "unsigned package refused in the copy"
+[ ! -e /var/tmp/stage4 ] && ok "copy removed after a refusal" || fail "copy left after a refusal"
+grep -q "  capivaraos-herd-a.rpm$" /var/tmp/stage1.sha256 && ok "hashes of the copy written next to it" || fail "no hash list"
+# A symlink to a root-only file, and a FIFO, are refused and never read
+# (the link is made in a directory that guard_herd_rpms already passed, as a
+# swap during the copy would leave it).
+echo SECRET > /root/secret; chmod 0600 /root/secret
+mk /var/tmp/r-link a 'Test Herd'
+guard_herd_rpms() { :; }   # stands in for a swap after that check
+ln -s /root/secret /var/tmp/r-link/capivaraos-herd-b.rpm
+refused guard_stage_herd /var/tmp/r-link /var/tmp/stage5 "$P"
+[ ! -e /var/tmp/stage5 ] && ! grep -rqs SECRET /var/tmp/stage5* && ok "symlink to a root-only file refused, nothing copied" || fail "symlink followed"
+rm -f /var/tmp/r-link/capivaraos-herd-b.rpm; mkfifo -m 0644 /var/tmp/r-link/capivaraos-herd-c.rpm
+refused timeout 20 bash -c '. /src/tools/build-guards.sh; guard_herd_rpms() { :; }; guard_stage_herd /var/tmp/r-link /var/tmp/stage6 /tmp/proj'
+[ ! -e /var/tmp/stage6 ] && ok "FIFO refused without hanging" || fail "FIFO"
+. /src/tools/build-guards.sh
 HERD_TEST_UNSIGNED=1 accepted guard_herd_rpms /var/tmp/r-uns "$P"; grep -q 'NOT signature-checked' /tmp/g.log && ok "HERD_TEST_UNSIGNED=1 accepts unsigned, with a warning" || fail "test-mode warning"
 install -d -m 0755 -o other /var/tmp/r-theirs; cp /var/tmp/r-ok/*.rpm /var/tmp/r-theirs/
 HERD_TEST_UNSIGNED=1 refused guard_herd_rpms /var/tmp/r-theirs "$P"; ok "HERD_TEST_UNSIGNED=1 still checks the owner"
 SUDO_UID="$(id -u other)" accepted guard_herd_rpms /var/tmp/r-theirs "$P"; ok "directory of the sudo user accepted"
 
 echo "== 3. Fedora packages =="
+cp /tmp/dl/zstd-*.rpm "/tmp/x-1.0^20250101git-1.fc45.x86_64.rpm"; cp /tmp/dl/zstd-*.rpm "/tmp/y-1.0~rc1-1.fc45.x86_64.rpm"
+accepted guard_check_rpms "$FK" -- "/tmp/x-1.0^20250101git-1.fc45.x86_64.rpm" "/tmp/y-1.0~rc1-1.fc45.x86_64.rpm"; ok "Fedora file names with ^ and ~ accepted"
 dnf -q download --destdir /tmp/fed bash coreutils >/dev/null 2>&1
 accepted guard_check_rpms "$FK" -- /tmp/fed/*.rpm; ok "Fedora packages accepted with the Fedora key"
 refused guard_check_rpms "$P/keys/RPM-GPG-KEY-capivaraos-herd" -- /tmp/fed/*.rpm; ok "Fedora packages refused without the Fedora key"

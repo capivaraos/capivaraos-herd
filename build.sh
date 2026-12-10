@@ -82,53 +82,56 @@ our_listener() {
         || guard_die "port ${BRANDING_PORT} is not served by this build's server alone."
 }
 
-if :; then
-    # Owner, mode and signatures of the Herd packages (HERD_TEST_UNSIGNED=1
-    # skips the signatures, for test builds only), checked in a private copy
-    # that is the only directory served.
-    STAGE="$(mktemp -d)"
-    chmod 0755 "$STAGE"
-    guard_stage_herd "$BRANDING_REPO" "$STAGE/repo" "$SCRIPT_DIR"
-    BRANDING_PORT="${BRANDING_PORT:-8099}"
-    # The port must be free: if another process already listened on it, the
-    # server below would fail silently and osbuild would take that process's
-    # packages.
-    command -v ss >/dev/null || guard_die "ss (iproute) is needed to check the port."
-    [ -z "$(ss -Hltn "sport = :${BRANDING_PORT}" 2>/dev/null)" ] \
-        || guard_die "port ${BRANDING_PORT} is already in use (set BRANDING_PORT=<free port>)."
-    python3 -m http.server "$BRANDING_PORT" --bind 127.0.0.1 \
-        --directory "$STAGE/repo" >/dev/null 2>&1 &
-    HTTP_PID=$!
+# Owner, mode and signatures of the Herd packages (HERD_TEST_UNSIGNED=1
+# skips the signatures, for test builds only), checked in a private copy
+# that is the only directory served.
+STAGE="$(mktemp -d)"
+chmod 0755 "$STAGE"
+guard_stage_herd "$BRANDING_REPO" "$STAGE/repo" "$SCRIPT_DIR"
+# Hashes of the packages this qcow2 is built from; release-build.sh checks
+# that the ISO used the same ones.
+mkdir -p "$RESULT_DIR"
+install -m 0644 "$STAGE/repo.sha256" "$RESULT_DIR/.herd-inputs-qcow2.sha256"
+BRANDING_PORT="${BRANDING_PORT:-8099}"
+# The port must be free: if another process already listened on it, the
+# server below would fail silently and osbuild would take that process's
+# packages.
+command -v ss >/dev/null || guard_die "ss (iproute) is needed to check the port."
+[ -z "$(ss -Hltn "sport = :${BRANDING_PORT}" 2>/dev/null)" ] \
+    || guard_die "port ${BRANDING_PORT} is already in use (set BRANDING_PORT=<free port>)."
+python3 -m http.server "$BRANDING_PORT" --bind 127.0.0.1 \
+    --directory "$STAGE/repo" >/dev/null 2>&1 &
+HTTP_PID=$!
 
-    # Wait for the server to answer before registering the source.
-    for _ in $(seq 1 20); do
-        if curl -sf "http://127.0.0.1:${BRANDING_PORT}/repodata/repomd.xml" -o /dev/null; then
-            break
-        fi
-        sleep 0.5
-    done
-    curl -sf "http://127.0.0.1:${BRANDING_PORT}/repodata/repomd.xml" -o /dev/null || {
-        echo "ERROR: the branding HTTP server did not answer on port ${BRANDING_PORT}." >&2
-        echo "       (set BRANDING_PORT=<free port> if 8099 is in use.)" >&2
-        exit 1
-    }
-    # The answer must come from our server, serving our copy.
-    kill -0 "$HTTP_PID" 2>/dev/null || guard_die "the branding HTTP server exited."
-    our_listener
-    curl -sf "http://127.0.0.1:${BRANDING_PORT}/repodata/repomd.xml" \
-        | cmp -s - "$STAGE/repo/repodata/repomd.xml" \
-        || guard_die "port ${BRANDING_PORT} does not serve ${STAGE}/repo."
-    # Signature check in osbuild too, with the two Herd public keys inline.
-    if [ "${HERD_TEST_UNSIGNED:-}" = 1 ]; then
-        SRC_GPG="check_gpg = false"
-    else
-        mapfile -t SRC_KEYS < <(guard_herd_keys "$SCRIPT_DIR")
-        SRC_GPG="check_gpg = true
-gpgkeys = [$(python3 -I -c 'import json,sys; print(", ".join(json.dumps(open(f).read()) for f in sys.argv[1:]))' "${SRC_KEYS[@]}")]"
+# Wait for the server to answer before registering the source.
+for _ in $(seq 1 20); do
+    if curl -sf "http://127.0.0.1:${BRANDING_PORT}/repodata/repomd.xml" -o /dev/null; then
+        break
     fi
+    sleep 0.5
+done
+curl -sf "http://127.0.0.1:${BRANDING_PORT}/repodata/repomd.xml" -o /dev/null || {
+    echo "ERROR: the branding HTTP server did not answer on port ${BRANDING_PORT}." >&2
+    echo "       (set BRANDING_PORT=<free port> if 8099 is in use.)" >&2
+    exit 1
+}
+# The answer must come from our server, serving our copy.
+kill -0 "$HTTP_PID" 2>/dev/null || guard_die "the branding HTTP server exited."
+our_listener
+curl -sf "http://127.0.0.1:${BRANDING_PORT}/repodata/repomd.xml" \
+    | cmp -s - "$STAGE/repo/repodata/repomd.xml" \
+    || guard_die "port ${BRANDING_PORT} does not serve ${STAGE}/repo."
+# Signature check in osbuild too, with the two Herd public keys inline.
+if [ "${HERD_TEST_UNSIGNED:-}" = 1 ]; then
+    SRC_GPG="check_gpg = false"
+else
+    mapfile -t SRC_KEYS < <(guard_herd_keys "$SCRIPT_DIR")
+    SRC_GPG="check_gpg = true
+gpgkeys = [$(python3 -I -c 'import json,sys; print(", ".join(json.dumps(open(f).read()) for f in sys.argv[1:]))' "${SRC_KEYS[@]}")]"
+fi
 
-    SRC_TOML="$(mktemp)"
-    cat > "$SRC_TOML" <<EOF
+SRC_TOML="$(mktemp)"
+cat > "$SRC_TOML" <<EOF
 id = "capivaraos-herd-branding"
 name = "CapivaraOS HERD branding (local)"
 type = "yum-baseurl"
@@ -137,9 +140,8 @@ ${SRC_GPG}
 check_ssl = false
 system = false
 EOF
-    sudo composer-cli sources add "$SRC_TOML"
-    rm -f "$SRC_TOML"
-fi
+sudo composer-cli sources add "$SRC_TOML"
+rm -f "$SRC_TOML"
 
 # ── 1b. Fedora updates repository ───────────────────────────────────────────
 # osbuild-composer's fedora-45 definition only has the release repository, so

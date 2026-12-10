@@ -78,7 +78,7 @@ guard_check_rpms() {
     # starts with the file name, which may itself contain the text "OK".
     local bad=0 out rc
     for a in "${rpms[@]}"; do
-        if [[ ! "$(basename -- "$a")" =~ ^[A-Za-z0-9._+-]+\.rpm$ ]]; then
+        if [[ ! "$(basename -- "$a")" =~ ^[A-Za-z0-9._+~^-]+\.rpm$ ]]; then
             echo "REFUSED: unexpected file name: $a" >&2; bad=1; continue
         fi
         rc=0; out="$(rpmkeys --root "$kr" -K -- "$a" 2>&1)" || rc=$?
@@ -110,23 +110,47 @@ guard_stage_herd() {
     others="$(find "$src" -mindepth 2 -name '*.rpm' -print | head -5)"
     [ -z "$others" ] || guard_die "$src holds packages in subdirectories: $others"
     rm -rf "$dest"
-    mkdir -m 0755 "$dest" || guard_die "cannot create $dest."
+    # Private (0700) until every check has passed; removed on any refusal.
+    mkdir -m 0700 "$dest" || guard_die "cannot create $dest."
     guard_dir "$dest" "$(id -u)"
-    local f n=0
-    for f in "$src"/capivaraos-herd-*.rpm; do
-        [ -f "$f" ] && [ ! -L "$f" ] || guard_die "$f is not a regular file."
-        install -m 0644 -- "$f" "$dest/" || guard_die "cannot copy $f."
-        n=$((n + 1))
-    done
+    # Each file is opened without following a symlink (O_NOFOLLOW) and must
+    # be a regular file once open, so a file swapped for a link or a FIFO
+    # while copying is refused, not read.
+    python3 -I - "$src" "$dest" <<'PY' || { rm -rf "$dest"; guard_die "cannot copy the Herd packages from $src."; }
+import glob, os, stat, sys
+src, dest = sys.argv[1], sys.argv[2]
+names = sorted(os.path.basename(f) for f in glob.glob(os.path.join(src, "capivaraos-herd-*.rpm")))
+if not names:
+    sys.exit(f"no capivaraos-herd-*.rpm in {src}")
+for n in names:
+    fd = os.open(os.path.join(src, n), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            sys.exit(f"{n} is not a regular file")
+        out = os.open(os.path.join(dest, n),
+                      os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(out, "wb") as o:
+            while chunk := os.read(fd, 1 << 20):
+                o.write(chunk)
+    finally:
+        os.close(fd)
+PY
+    [ -z "$(find "$dest" -mindepth 1 ! -type f -print -quit)" ] \
+        || { rm -rf "$dest"; guard_die "$dest holds something that is not a regular file."; }
     local rpms=(); mapfile -t rpms < <(find "$dest" -maxdepth 1 -type f -name '*.rpm' | sort)
     if [ "${HERD_TEST_UNSIGNED:-}" = 1 ]; then
         echo "WARNING: HERD_TEST_UNSIGNED=1: Herd packages are NOT signature-checked. Test build only." >&2
     else
         local keys=(); mapfile -t keys < <(guard_herd_keys "$p")
-        guard_check_rpms "${keys[@]}" -- "${rpms[@]}"
+        ( guard_check_rpms "${keys[@]}" -- "${rpms[@]}" ) \
+            || { rm -rf "$dest"; guard_die "Herd package signatures refused (listed above)."; }
     fi
-    createrepo_c -q "$dest" >/dev/null || guard_die "createrepo_c failed in $dest."
-    echo "    ${n} Herd packages copied to ${dest} and checked."
+    chmod 0644 "${rpms[@]}"
+    createrepo_c -q "$dest" >/dev/null || { rm -rf "$dest"; guard_die "createrepo_c failed in $dest."; }
+    chmod 0755 "$dest"
+    # The hashes of what the build uses, for SOURCE.<arch>.
+    ( cd "$dest" && sha256sum capivaraos-herd-*.rpm ) > "$dest.sha256"
+    echo "    ${#rpms[@]} Herd packages copied to ${dest} and checked."
 }
 
 # guard_herd_rpms DIR PROJECT_DIR: checks the local Herd package directory:
