@@ -7,6 +7,7 @@
 #   - out/CapivaraOS-HERD-${VERSION}-${ARCH}.qcow2           (cloud/VM, cloud-init)
 #   - out/CapivaraOS-HERD-${VERSION}-${ARCH}.installer.iso   (branded installer, lorax)
 #   - out/SHA256SUMS.${ARCH}
+#   - out/SOURCE.${ARCH}   (version, architecture and git commit of the build)
 #
 # osbuild and lorax build for the host architecture: run this once on an
 # x86_64 host and once on an aarch64 host. The published SHA256SUMS is the
@@ -39,9 +40,19 @@ VERSION="$(awk -F'"' '/^version[[:space:]]*=/{print $2; exit}' blueprints/capiva
 
 [ "$(id -u)" -eq 0 ] || { echo "ERROR: run with sudo -> sudo ./release-build.sh" >&2; exit 1; }
 
+# A release build checks every signature and comes from a clean git checkout;
+# the commit is written next to the checksums, so the x86_64 and aarch64
+# builds can be compared before the joined SHA256SUMS is signed.
+[ -z "${HERD_TEST_UNSIGNED:-}" ] || { echo "ERROR: HERD_TEST_UNSIGNED is set; a release build checks every signature." >&2; exit 1; }
+COMMIT="$(git -C "$REPO_DIR" rev-parse HEAD 2>/dev/null)" \
+    || { echo "ERROR: not a git checkout; build a release from a clone of the tag." >&2; exit 1; }
+[ -z "$(git -C "$REPO_DIR" status --porcelain --untracked-files=no)" ] \
+    || { echo "ERROR: the checkout has uncommitted changes." >&2; exit 1; }
+
 QCOW2="CapivaraOS-HERD-${VERSION}-${ARCH}.qcow2"
 ISO="CapivaraOS-HERD-${VERSION}-${ARCH}.installer.iso"
 SUMS="SHA256SUMS.${ARCH}"
+SOURCE="SOURCE.${ARCH}"
 
 echo "########## 1/3: qcow2 (osbuild, ${ARCH}) ##########"
 ./build.sh qcow2
@@ -57,7 +68,8 @@ echo "########## 3/3: owner and checksums ##########"
 chown -R "$OWNER":"$OWNER" "$REPO_DIR/out"
 cd "$REPO_DIR/out"
 sha256sum "$QCOW2" "$ISO" > "$SUMS"
-chown "$OWNER":"$OWNER" "$SUMS"
+printf 'version %s\narch %s\ncommit %s\n' "$VERSION" "$ARCH" "$COMMIT" > "$SOURCE"
+chown "$OWNER":"$OWNER" "$SUMS" "$SOURCE"
 
 echo
 echo "==> Release images:"
@@ -65,3 +77,5 @@ ls -lh "$QCOW2" "$ISO"
 echo
 echo "==> ${SUMS}:"
 cat "$SUMS"
+echo "==> ${SOURCE}:"
+cat "$SOURCE"

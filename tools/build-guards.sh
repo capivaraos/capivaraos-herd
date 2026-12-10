@@ -1,0 +1,111 @@
+# shellcheck shell=bash
+# =============================================================================
+# Guards shared by build.sh and build-iso.sh. Source it; do not run it.
+# =============================================================================
+# The image builds run as root and take every package from their input
+# directories, so they check, before using them:
+#   * directories: not a symlink, owned by an expected user, not writable by
+#     group or others (/var/tmp lets any local account create a directory
+#     there first);
+#   * packages: signed by a key the build trusts, checked with a private rpm
+#     keyring, so the host's own rpm keyring is neither used nor changed.
+#
+# HERD_TEST_UNSIGNED=1 accepts unsigned Herd packages, for test builds only.
+# Fedora packages are always checked. release-build.sh refuses the variable.
+# =============================================================================
+
+guard_die() { echo "ERROR: $*" >&2; exit 1; }
+
+# guard_dir DIR UID...: DIR must exist, be a real directory owned by one of
+# the given numeric user ids, and not be writable by group or others.
+guard_dir() {
+    local d="$1"; shift
+    [ ! -L "$d" ] || guard_die "$d is a symlink; refusing to use it."
+    [ -d "$d" ] || guard_die "$d is not a directory."
+    local owner; owner="$(stat -c %u "$d")"
+    local ok=0 u
+    for u in "$@"; do [ "$owner" = "$u" ] && ok=1; done
+    [ "$ok" = 1 ] || guard_die "$d is owned by uid ${owner}, expected uid $*; refusing to use it."
+    [ -z "$(find "$d" -maxdepth 0 -perm /022)" ] \
+        || guard_die "$d is writable by group or others; refusing to use it."
+}
+
+# guard_root_dir DIR: creates DIR as root, mode 0755, when it does not exist,
+# then requires it to be owned by root. mkdir fails if another account
+# created it in between, and the check below then refuses it.
+guard_root_dir() {
+    [ -e "$1" ] || [ -L "$1" ] || mkdir -m 0755 "$1" || guard_die "cannot create $1."
+    guard_dir "$1" 0
+}
+
+# guard_input_uids: uids allowed to own the local Herd package directory:
+# root and the user who ran sudo.
+guard_input_uids() {
+    echo 0
+    [ -n "${SUDO_UID:-}" ] && echo "$SUDO_UID"
+    [ -z "${SUDO_UID:-}" ] && [ "$(id -u)" != 0 ] && id -u
+    return 0
+}
+
+# guard_fedora_key RELEASEVER: path of the Fedora release key on this host.
+guard_fedora_key() {
+    local k
+    for k in "/usr/share/pki/rpm-gpg/RPM-GPG-KEY-fedora-$1-primary" \
+             "/etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-$1-primary"; do
+        [ -f "$k" ] && { echo "$k"; return 0; }
+    done
+    guard_die "Fedora $1 key not found (install fedora-gpg-keys)."
+}
+
+# guard_check_rpms KEYDIR-LABEL KEYFILES... -- RPMS...: every RPM must carry a
+# valid signature from one of the key files. Prints one line per refusal and
+# fails if there is any.
+guard_check_rpms() {
+    local keys=() rpms=() seen=0 a
+    for a in "$@"; do
+        if [ "$a" = -- ]; then seen=1; continue; fi
+        if [ "$seen" = 0 ]; then keys+=("$a"); else rpms+=("$a"); fi
+    done
+    [ "${#rpms[@]}" -gt 0 ] || guard_die "no packages to check."
+    local kr; kr="$(mktemp -d)"
+    for a in "${keys[@]}"; do
+        rpmkeys --root "$kr" --import "$a" || { rm -rf "$kr"; guard_die "cannot import key $a."; }
+    done
+    local bad=0 out
+    for a in "${rpms[@]}"; do
+        out="$(rpmkeys --root "$kr" -K "$a" 2>&1)"
+        case "$out" in
+            *"digests signatures OK"*) ;;
+            *) echo "REFUSED: $out" >&2; bad=1 ;;
+        esac
+    done
+    rm -rf "$kr"
+    [ "$bad" = 0 ] || guard_die "packages without a valid signature from a trusted key (listed above)."
+}
+
+# guard_herd_keys PROJECT_DIR: the two Herd public keys shipped in keys/.
+guard_herd_keys() {
+    echo "$1/keys/RPM-GPG-KEY-capivaraos-herd"
+    echo "$1/keys/RPM-GPG-KEY-capivaraos-herd-reserve"
+}
+
+# guard_herd_rpms DIR PROJECT_DIR: checks the local Herd package directory:
+# owner and mode, no other-writable file in it, and the signature of every
+# capivaraos-herd-* package (skipped with HERD_TEST_UNSIGNED=1).
+guard_herd_rpms() {
+    local d="$1" p="$2" uids
+    mapfile -t uids < <(guard_input_uids)
+    guard_dir "$d" "${uids[@]}"
+    [ -z "$(find "$d" -mindepth 1 \( -perm /022 -o -type l \) -print -quit)" ] \
+        || guard_die "$d holds a symlink or a file writable by group or others."
+    local rpms=()
+    mapfile -t rpms < <(find "$d" -maxdepth 1 -type f -name 'capivaraos-herd-*.rpm' | sort)
+    [ "${#rpms[@]}" -gt 0 ] || guard_die "no capivaraos-herd-*.rpm in $d."
+    if [ "${HERD_TEST_UNSIGNED:-}" = 1 ]; then
+        echo "WARNING: HERD_TEST_UNSIGNED=1: Herd packages in $d are NOT signature-checked. Test build only." >&2
+        return 0
+    fi
+    local keys=(); mapfile -t keys < <(guard_herd_keys "$p")
+    guard_check_rpms "${keys[@]}" -- "${rpms[@]}"
+    echo "    ${#rpms[@]} Herd packages in $d: signatures OK."
+}

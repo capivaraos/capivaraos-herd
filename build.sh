@@ -26,6 +26,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=tools/build-guards.sh
+. "$SCRIPT_DIR/tools/build-guards.sh"
 BLUEPRINT_TOML="$SCRIPT_DIR/blueprints/capivaraos-herd.toml"
 BLUEPRINT_NAME="capivaraos-herd"
 VERSION="$(awk -F'"' '/^version[[:space:]]*=/{print $2; exit}' "$BLUEPRINT_TOML")"
@@ -61,8 +63,16 @@ HTTP_PID=""
 cleanup() { [ -n "$HTTP_PID" ] && kill "$HTTP_PID" 2>/dev/null || true; }
 trap cleanup EXIT
 
-if [ -d "$BRANDING_REPO" ]; then
+if [ -d "$BRANDING_REPO" ] || [ -L "$BRANDING_REPO" ]; then
+    # Owner, mode and signatures of the Herd packages (HERD_TEST_UNSIGNED=1
+    # skips the signatures, for test builds only).
+    guard_herd_rpms "$BRANDING_REPO" "$SCRIPT_DIR"
     BRANDING_PORT="${BRANDING_PORT:-8099}"
+    # The port must be free: if another process already listened on it, the
+    # server below would fail silently and osbuild would take that process's
+    # packages.
+    [ -z "$(ss -Hltn "sport = :${BRANDING_PORT}" 2>/dev/null)" ] \
+        || guard_die "port ${BRANDING_PORT} is already in use (set BRANDING_PORT=<free port>)."
     python3 -m http.server "$BRANDING_PORT" --bind 127.0.0.1 \
         --directory "$BRANDING_REPO" >/dev/null 2>&1 &
     HTTP_PID=$!
@@ -79,6 +89,19 @@ if [ -d "$BRANDING_REPO" ]; then
         echo "       (set BRANDING_PORT=<free port> if 8099 is in use.)" >&2
         exit 1
     }
+    # The answer must come from our server, serving our directory.
+    kill -0 "$HTTP_PID" 2>/dev/null || guard_die "the branding HTTP server exited."
+    curl -sf "http://127.0.0.1:${BRANDING_PORT}/repodata/repomd.xml" \
+        | cmp -s - "$BRANDING_REPO/repodata/repomd.xml" \
+        || guard_die "port ${BRANDING_PORT} does not serve ${BRANDING_REPO}."
+    # Signature check in osbuild too, with the two Herd public keys inline.
+    if [ "${HERD_TEST_UNSIGNED:-}" = 1 ]; then
+        SRC_GPG="check_gpg = false"
+    else
+        mapfile -t SRC_KEYS < <(guard_herd_keys "$SCRIPT_DIR")
+        SRC_GPG="check_gpg = true
+gpgkeys = [$(python3 -I -c 'import json,sys; print(", ".join(json.dumps(open(f).read()) for f in sys.argv[1:]))' "${SRC_KEYS[@]}")]"
+    fi
 
     SRC_TOML="$(mktemp)"
     cat > "$SRC_TOML" <<EOF
@@ -86,7 +109,7 @@ id = "capivaraos-herd-branding"
 name = "CapivaraOS HERD branding (local)"
 type = "yum-baseurl"
 url = "http://127.0.0.1:${BRANDING_PORT}/"
-check_gpg = false
+${SRC_GPG}
 check_ssl = false
 system = false
 EOF
