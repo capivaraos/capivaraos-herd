@@ -16,8 +16,8 @@
 #     repos, autoupdate) para trás. A confiança vem da assinatura GPG do repo
 #     (gpgcheck + repo_gpgcheck): a transação offline recusa pacote/metadado não
 #     assinado pela nossa chave, mesmo com host/CDN comprometido.
-#   * Snapshot ANTES do upgrade quando o storage suporta (snapper/btrfs
-#     automático; LVM é reportado com o comando manual). Rollback documentado.
+#   * No snapshot is taken: recovery is from backup. With the root on LVM, the
+#     pre-flight prints an optional manual snapshot command.
 #
 # Uso:
 #   herd-upgrade [check]                    # relatório de pré-voo (padrão, seguro)
@@ -119,14 +119,27 @@ herd_repo_ready() {
     echo "$out" | grep -q "^${META_PKG}-[0-9]"
 }
 
-# Capacidade de snapshot: snapper/btrfs (automático) ou LVM (manual/reportado).
+# Root device and layout. Only an LVM root gets advice (a manual snapshot
+# command); herd-upgrade itself never takes a snapshot.
 ROOT_FSTYPE="$(findmnt -no FSTYPE / 2>/dev/null || echo '?')"
 ROOT_SRC="$(findmnt -no SOURCE / 2>/dev/null || echo '?')"
+# findmnt adds "[/subvolume]" to the source of a btrfs subvolume. The device
+# alone is what lsblk, lvs and the lvcreate example need.
+ROOT_DEV="${ROOT_SRC%%\[*}"
 SNAP_MODE=none
-if [ "$ROOT_FSTYPE" = btrfs ] && command -v snapper >/dev/null 2>&1 \
-   && snapper list-configs 2>/dev/null | grep -qw root; then
-    SNAP_MODE=snapper
-elif command -v lvs >/dev/null 2>&1 && lvs --noheadings -o lv_name "$ROOT_SRC" >/dev/null 2>&1; then
+# Is the root a logical volume? lsblk reads the device type from sysfs, so the
+# answer is the same with or without root. `lvs` needs root and fails for a
+# normal user, so it is only the fallback when lsblk is missing.
+root_is_lvm() {
+    case "$ROOT_DEV" in /dev/*) ;; *) return 1 ;; esac
+    if command -v lsblk >/dev/null 2>&1; then
+        [ "$(lsblk -ndo TYPE "$ROOT_DEV" 2>/dev/null)" = lvm ]
+    else
+        command -v lvs >/dev/null 2>&1 \
+            && lvs --noheadings -o lv_name "$ROOT_DEV" >/dev/null 2>&1
+    fi
+}
+if root_is_lvm; then
     SNAP_MODE=lvm
 fi
 
@@ -172,34 +185,44 @@ preflight() {
 
     printf '    [snapshot] '
     case "$SNAP_MODE" in
-        snapper) echo "snapper/btrfs disponível — snapshot automático antes do upgrade." ;;
-        lvm)     echo "raiz em LVM — snapshot automático NÃO é feito; veja o comando manual abaixo." ;;
-        none)    echo "sem snapshot (raiz não é btrfs+snapper nem LVM). Faça backup antes." ;;
+        lvm)  echo "raiz em LVM — nenhum snapshot é feito. Faça backup antes." ;;
+        none) echo "nenhum snapshot é feito. Faça backup antes." ;;
     esac
-    if [ "$SNAP_MODE" = lvm ]; then
-        echo "        Ex.: sudo lvcreate -s -n root_pre_f$TARGET -L 5G $ROOT_SRC"
-        echo "        (rollback: lvconvert --merge, depois reiniciar)."
-    fi
-
+    [ "$SNAP_MODE" = lvm ] && lvm_hint "        "
     echo
     return $((1 - OK))
 }
 
-maybe_snapshot() {
-    [ "$NO_SNAPSHOT" -eq 0 ] || { echo "==> --no-snapshot: pulando snapshot."; return 0; }
-    case "$SNAP_MODE" in
-        snapper)
-            echo "==> Criando snapshot snapper (pré-upgrade)…"
-            snapper create -d "pré herd-upgrade f$CUR -> f$TARGET" \
-                && echo "    snapshot criado (snapper list para ver)." \
-                || echo "    aviso: falha ao criar snapshot; seguindo mesmo assim." ;;
-        lvm)
-            echo "==> Raiz em LVM: snapshot automático não é feito (rollback de LVM exige"
-            echo "    merge no reboot). Se quiser proteção, crie o snapshot manual ANTES:"
-            echo "      sudo lvcreate -s -n root_pre_f$TARGET -L 5G $ROOT_SRC" ;;
-        none)
-            echo "==> Sem storage de snapshot compatível — nenhum snapshot criado." ;;
+# Volume group of the root, read from the device-mapper name (vg-lv, with "-"
+# inside a name doubled), so no root privileges are needed. "@" cannot occur
+# in an LVM name, so it is a safe placeholder for the doubled dashes.
+root_vg() {
+    case "$ROOT_DEV" in
+        /dev/mapper/*) echo "${ROOT_DEV#/dev/mapper/}" | sed 's/--/@/g; s/-.*//; s/@/-/g' ;;
+        /dev/*/*)      d="${ROOT_DEV#/dev/}"; echo "${d%%/*}" ;;
+        *)             echo "<grupo>" ;;
     esac
+}
+
+# Optional manual LVM snapshot, printed by the pre-flight only. It is taken
+# after the download, just before the reboot: the download writes to the root
+# and would fill the snapshot for nothing. 100%FREE uses what the volume
+# group has left; a snapshot that fills up becomes invalid, so the backup
+# stays the recovery.
+lvm_hint() {
+    echo "${1}Opcional, DEPOIS do download e ANTES do reboot: snapshot manual com o espaço livre do grupo de volumes:"
+    echo "${1}  sudo lvcreate -s -n root_pre_f$TARGET -l 100%FREE $ROOT_DEV"
+    echo "${1}Enquanto existir, ocupa esse espaço (lvextend falha). Se encher durante o upgrade, é invalidado; o backup é a recuperação."
+    echo "${1}Depois de um upgrade bem-sucedido, remova-o:"
+    echo "${1}  sudo lvremove -y $(root_vg)/root_pre_f$TARGET"
+    echo "${1}(rollback, não testado: lvconvert --merge no snapshot, reiniciar e escolher o kernel anterior no menu de boot)."
+}
+
+# --no-snapshot is still accepted, so existing scripts keep working; it only
+# skips this note before the download. No snapshot is ever taken.
+snapshot_note() {
+    [ "$NO_SNAPSHOT" -eq 0 ] || return 0
+    echo "==> Nenhum snapshot é feito pelo herd-upgrade. Faça backup antes de continuar."
 }
 
 confirm() {
@@ -215,7 +238,7 @@ do_download() {
         [ "$ALLOW_MISSING_REPO" -eq 1 ] || die "pré-voo reprovado (veja acima). Upgrade abortado."
         echo "!!  --allow-missing-herd-repo: seguindo APESAR do pré-voo reprovado."
     fi
-    maybe_snapshot
+    snapshot_note
     echo
     echo "==> Baixando a transação de upgrade para f$TARGET (o sistema segue no ar)…"
     # A transação respeita gpgcheck/repo_gpgcheck do repo -> assinatura verificada.

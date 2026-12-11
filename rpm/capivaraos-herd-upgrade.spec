@@ -4,7 +4,8 @@
 # `dnf5 system-upgrade` (transação offline no reboot) pensado para o servidor
 # headless: pré-voo com FALHA FECHADA (recusa se o nosso repo assinado ainda não
 # existir para a versão de destino), download e reboot como passos SEPARADOS e
-# explícitos, e snapshot pré-upgrade quando o storage suporta.
+# explícitos. No snapshot is taken; with the root on LVM it prints an optional
+# manual snapshot command.
 #
 # Complements the signed repository and automatic updates: besides receiving
 # continuous fixes, an installed Herd can move to the NEXT VERSION without
@@ -17,7 +18,7 @@ Name:           capivaraos-herd-upgrade
 Version:        2.0.0
 # ".herd" suffix: same convention as the other spins (avoids NEVRA collisions
 # in a shared ~/rpmbuild).
-Release:        2%{?dist}.herd
+Release:        3%{?dist}.herd
 Summary:        Upgrade de versão in-place (dnf5 system-upgrade) do CapivaraOS Herd
 
 License:        GPL-3.0-or-later
@@ -40,9 +41,9 @@ próxima versão SEM formatar, usando a transação offline do dnf5
 (`dnf5 system-upgrade`). Segue a marca de auditabilidade: por padrão só faz
 verificação (pré-voo); baixar e reiniciar são passos explícitos e separados; o
 pré-voo FALHA FECHADA se o repositório assinado do Herd ainda não existir para a
-versão de destino (para não deixar os pacotes do Herd para trás); e, se o
-administrador tiver configurado o Snapper numa raiz btrfs, tira um snapshot
-antes do download (o Herd não instala o Snapper; nos demais casos, faça backup).
+versão de destino (para não deixar os pacotes do Herd para trás). Se a raiz
+estiver em LVM, o pré-voo mostra o comando para criar um snapshot manual antes
+do download; em qualquer caso, faça backup antes do upgrade.
 O repositório do Herd é configurado com gpgcheck e repo_gpgcheck.
 
 %install
@@ -52,6 +53,16 @@ install -D -m 0755 %{SOURCE0} %{buildroot}%{_bindir}/herd-upgrade
 %{_bindir}/herd-upgrade
 
 %changelog
+* Thu Dec 10 2026 CapivaraOS <capivaraos-bot@users.noreply.github.com> - 2.0.0-3.herd
+- The pre-flight check detects a root on LVM without root privileges; as a
+  normal user it reported an LVM root as not LVM.
+- The automatic Snapper snapshot on a btrfs root is removed; recovery is from
+  backup. --no-snapshot is still accepted.
+- The optional LVM snapshot command uses the free space of the volume group
+  (-l 100%%FREE, which fits the default ISO layout), is advised
+  after the download and before the reboot, and comes with the lvremove
+  command to run after a successful upgrade.
+
 * Wed Nov 18 2026 CapivaraOS <capivaraos-bot@users.noreply.github.com> - 2.0.0-2.herd
 - Package description and changelog text revised. No functional change.
 
