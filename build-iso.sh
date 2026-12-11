@@ -75,6 +75,10 @@ PAYLOAD_PKGS=(
 # efibootmgr, grub2-tools, grub2-tools-extra, grubby; aarch64 also needs
 # grub2-efi-aa64-cdboot. A missing one stops a UEFI install.
 EFI_COMMON=(efibootmgr grub2-tools grub2-tools-extra grubby)
+# Unless given --nomacboot, lorax stops when hfsplus-tools is missing, though no
+# template uses it; the lorax package requires it only on x86_64.
+LORAX_ARCH_OPTS=()
+[ "$ARCH" = aarch64 ] && LORAX_ARCH_OPTS=(--nomacboot)
 case "$ARCH" in
     x86_64)  BOOT_PKGS=(grub2-pc grub2-pc-modules grub2-efi-x64 grub2-efi-x64-modules shim-x64 "${EFI_COMMON[@]}") ;;
     aarch64) BOOT_PKGS=(grub2-efi-aa64 grub2-efi-aa64-modules grub2-efi-aa64-cdboot shim-aa64 "${EFI_COMMON[@]}") ;;
@@ -184,6 +188,7 @@ echo "==> 1/3: lorax (branded installer)..."
 lorax -p "$PRODUCT" -v "$VERSION" -r "$VERSION" -t "$VARIANT" \
     --volid "$VOLID" \
     --isfinal \
+    "${LORAX_ARCH_OPTS[@]}" \
     -i capivaraos-herd-logos \
     --repo "$REPODIR/fedora.repo" \
     --repo "$REPODIR/herd-local.repo" \
