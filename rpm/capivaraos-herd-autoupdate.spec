@@ -5,14 +5,14 @@
 # own packages are updated too; together they provide continuous, signed
 # updates on the installed server.
 #
-# Entrega só a política (config). Quem executa é o dnf5-plugin-automatic
-# (dependência) via o timer dnf5-automatic.timer, habilitado no kickstart/
-# blueprint (mesmo idioma dos outros serviços do Herd — sshd, cockpit.socket…).
+# Ships only the policy (configuration). dnf5-plugin-automatic (a dependency)
+# runs it through dnf5-automatic.timer, which the kickstart and the blueprint
+# enable, like the other Herd services (sshd, cockpit.socket).
 #
-# A config /etc/dnf/automatic.conf é %config(noreplace) GHOST do plugin (não
-# existe em disco). Para não conflitar no ownership, NÃO a declaramos no %files:
-# guardamos a nossa versão num datadir privado e o %posttrans a instala em /etc
-# só se ainda não existir (edições do admin persistem = "configurável").
+# /etc/dnf/automatic.conf is a %config(noreplace) GHOST file of the plugin (it
+# does not exist on disk). To avoid an ownership conflict it is NOT in %files:
+# the policy is kept in a private datadir and %posttrans installs it in /etc
+# only if that file does not exist yet, so the admin's edits are kept.
 
 Name:           capivaraos-herd-autoupdate
 Version:        2.0.0
@@ -27,7 +27,7 @@ BuildArch:      noarch
 
 Source0:        automatic.conf
 
-# Quem baixa/aplica os updates é o plugin automatic do dnf5.
+# The dnf5 automatic plugin downloads and applies the updates.
 Requires:       dnf5-plugin-automatic
 # The signed Herd repository, from the first version that ships the
 # dnf5-automatic.service drop-in that imports both Herd keys before each
@@ -45,14 +45,14 @@ do administrador são preservadas. O timer dnf5-automatic.timer é habilitado
 pela imagem (kickstart/blueprint).
 
 %install
-# Guardamos a nossa política num datadir privado; o %posttrans a copia para
-# /etc/dnf/automatic.conf se ainda não existir (ver cabeçalho).
+# The policy is kept in a private datadir; %posttrans copies it to
+# /etc/dnf/automatic.conf if that file does not exist yet (see the header).
 install -D -m 0644 %{SOURCE0} %{buildroot}%{_datadir}/%{name}/automatic.conf
 
 %posttrans
-# Instala a nossa política só se o admin ainda não tem um /etc/dnf/automatic.conf
-# (o arquivo é ghost do plugin, então normalmente não existe). Idempotente e
-# preserva edições do administrador em updates futuros.
+# Installs the policy only if the admin has no /etc/dnf/automatic.conf yet
+# (the plugin's file is a ghost, so it normally does not exist). Idempotent,
+# and keeps the admin's edits across later updates.
 if [ ! -f %{_sysconfdir}/dnf/automatic.conf ]; then
     install -D -m 0644 %{_datadir}/%{name}/automatic.conf \
         %{_sysconfdir}/dnf/automatic.conf

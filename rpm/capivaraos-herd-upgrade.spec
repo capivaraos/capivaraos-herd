@@ -1,18 +1,19 @@
 # capivaraos-herd-upgrade — in-place server version upgrade
 #
-# Entrega a ferramenta `herd-upgrade`, um invólucro auditável do
-# `dnf5 system-upgrade` (transação offline no reboot) pensado para o servidor
-# headless: pré-voo com FALHA FECHADA (recusa se o nosso repo assinado ainda não
-# existir para a versão de destino), download e reboot como passos SEPARADOS e
-# explícitos. No snapshot is taken; with the root on LVM it prints an optional
-# manual snapshot command.
+# Ships the `herd-upgrade` tool, an auditable wrapper around
+# `dnf5 system-upgrade` (offline transaction at reboot) for the headless
+# server: a pre-flight check that FAILS CLOSED (it refuses while the signed
+# Herd repository does not exist for the target release, unless run with
+# --allow-missing-herd-repo), download and reboot as SEPARATE, explicit steps.
+# No snapshot is taken; with the root on LVM it prints an optional manual
+# snapshot command.
 #
 # Complements the signed repository and automatic updates: besides receiving
 # continuous fixes, an installed Herd can move to the NEXT VERSION without
 # reinstalling.
 #
-# O subcomando `system-upgrade` é embutido no core do dnf5 no Fedora 44+ (não há
-# pacote de plugin separado) — por isso a dependência é só `dnf5`.
+# The `system-upgrade` subcommand is built into dnf5 core on Fedora 44 and
+# later (there is no separate plugin package), so the only dependency is dnf5.
 
 Name:           capivaraos-herd-upgrade
 Version:        2.0.0
@@ -27,10 +28,10 @@ BuildArch:      noarch
 
 Source0:        herd-upgrade
 
-# O comando system-upgrade é embutido no core do dnf5 (Fedora 44+).
+# The system-upgrade command is built into dnf5 core (Fedora 44 and later).
 Requires:       dnf5
-# Garante que o .repo assinado e a chave GPG estejam presentes: sem eles o
-# pré-voo não tem como confirmar o repositório do Herd na versão de destino.
+# Makes sure the signed .repo and the public keys are present: without them
+# the pre-flight check cannot confirm the Herd repository for the target.
 Requires:       capivaraos-herd-repos
 
 Provides:       system-version-upgrade = %{version}-%{release}

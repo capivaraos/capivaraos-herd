@@ -31,14 +31,15 @@ Version:        2.0.0
 Release:        2%{?dist}.herd
 Summary:        Perfil básico de segurança (SSH, senha, umask, compliance) do CapivaraOS HERD
 
-# GPL-3.0-or-later = nossa config/scripts; BSD-3-Clause = datastream SSG vendorado.
+# GPL-3.0-or-later: the Herd configuration and scripts; BSD-3-Clause: the
+# vendored SSG datastream.
 License:        GPL-3.0-or-later AND BSD-3-Clause
 URL:            https://capivaraos.org
 BuildArch:      noarch
 
 Source0:        %{name}-%{version}.tar.gz
 
-# O drop-in de SSH só faz sentido com o servidor SSH presente (já no payload).
+# The SSH drop-in needs the SSH server (already in the payload).
 Requires:       openssh-server
 # Ships only the scanner (openscap-scanner) and the Fedora datastream
 # (ssg-fedora-ds.xml, 21 MB) instead of the full scap-security-guide package
@@ -54,20 +55,21 @@ Requires:       ansible-core
 Requires:       ansible-collection-community-general
 Requires:       ansible-collection-ansible-posix
 Requires:       ansible-collection-community-crypto
-# O módulo package_facts (usado logo no início dos playbooks do SSG) precisa de
-# um binding Python de gerenciador de pacotes. A imagem mínima não traz nenhum
-# (o dnf5 é compilado, sem python3-libdnf5). python3-rpm é o mais enxuto
-# (~180 KiB) e satisfaz o gerenciador 'rpm' do package_facts.
+# The package_facts module (used at the start of the SSG playbooks) needs a
+# Python binding for a package manager. The minimal image has none (dnf5 is
+# compiled, without python3-libdnf5). python3-rpm (~180 KiB) satisfies
+# package_facts' 'rpm' manager.
 Requires:       python3-rpm
-# Já o módulo dnf (perfis do SSG instalam pacotes: rng-tools etc.) exige
-# python3-libdnf5 — inclusive em check mode (dry-run), onde não pode
-# auto-instalar. ~9.9 MiB, mas sem ele o harden não roda offline.
+# The dnf module (SSG profiles install packages such as rng-tools) needs
+# python3-libdnf5, also in check mode (dry run), where it cannot install it
+# itself. ~9.9 MiB, but without it hardening does not run offline.
 Requires:       python3-libdnf5
-# update-crypto-policies (usado pela remediação dos perfis — ex.: ospp seta a
-# crypto-policy FIPS — e citado na doc via `--show`) vem do crypto-policies-scripts.
-# Garante que o herd-harden não dependa só da presença transitiva. ~390 KiB.
-# Obs.: o Fedora 44 REMOVEU o fips-mode-setup; FIPS agora é `fips=1` no kernel
-# cmdline (de preferência na instalação) — ver Changes/RemoveFipsModeSetup.
+# update-crypto-policies (used by the profile remediation, e.g. ospp sets the
+# FIPS crypto policy, and named in the docs through `--show`) comes from
+# crypto-policies-scripts. Required here so herd-harden does not depend on it
+# being pulled in by something else. ~390 KiB.
+# Note: Fedora 44 REMOVED fips-mode-setup; FIPS is now `fips=1` on the kernel
+# command line (preferably at install time); see Changes/RemoveFipsModeSetup.
 Requires:       crypto-policies-scripts
 
 Provides:       system-hardening-config = %{version}-%{release}
@@ -94,43 +96,49 @@ install -D -m 0755 bin/herd-compliance-scan \
     %{buildroot}%{_bindir}/herd-compliance-scan
 install -D -m 0755 bin/herd-harden \
     %{buildroot}%{_bindir}/herd-harden
-# Regras de auditoria (auditd): ruleset do SSG (perfil standard) + sub-regras
-# que o remediador não emite (deleção/rename e watch em /etc/group). Instaladas
-# em /etc/audit/rules.d/; o augenrules as mescla no boot (com -e 2 por último).
-# NÃO enviamos o audit.rules base (é do pacote 'audit'); ele traz o -D inicial.
+# Audit rules (auditd): the SSG ruleset (standard profile) plus sub-rules the
+# remediation does not emit (delete/rename and a watch on /etc/group).
+# Installed in /etc/audit/rules.d/; augenrules merges them at boot (with -e 2
+# last). The base audit.rules is NOT shipped (it belongs to the 'audit'
+# package); it carries the initial -D.
 for r in audit.rules.d/*.rules; do
     install -D -m 0640 "$r" %{buildroot}%{_sysconfdir}/audit/rules.d/"$(basename "$r")"
 done
-# cramfs desabilitado (blacklist + install /bin/false).
+# cramfs disabled (blacklist + install /bin/false).
 install -D -m 0644 modprobe.d/cramfs.conf \
     %{buildroot}%{_sysconfdir}/modprobe.d/cramfs.conf
-# Datastream do Fedora vendorado, em diretório PRÓPRIO (não no caminho do
-# scap-security-guide) para não conflitar caso o admin instale o pacote completo
-# depois. O herd-compliance-scan prefere o caminho padrão do SSG se existir e
-# cai para este senão.
+# The Fedora datastream, vendored in its OWN directory (not in the
+# scap-security-guide path) so it does not conflict if the admin installs the
+# full package later. herd-compliance-scan prefers the standard SSG path if it
+# exists and falls back to this one.
 install -D -m 0644 scap/ssg-fedora-ds.xml \
     %{buildroot}%{_datadir}/%{name}/ssg-fedora-ds.xml
 
-# Alguns ajustes de compliance vivem em arquivos de OUTROS pacotes que NÃO têm
-# drop-in (.d): /etc/login.defs (shadow-utils) e /etc/dnf/dnf.conf (dnf). Editamos
-# em %posttrans (fim da transação, arquivos já presentes do @core), de forma
-# IDEMPOTENTE. Ambos são %config(noreplace) dos donos → nossa edição persiste em
-# updates futuros. (SSH/pwquality/umask seguem como drop-ins próprios acima.)
+# Some compliance settings live in files of OTHER packages that have NO
+# drop-in (.d). %posttrans (end of the transaction, when the @core files are
+# present) edits them IDEMPOTENTLY: /etc/dnf/dnf.conf, /etc/login.defs,
+# /etc/audit/auditd.conf, /etc/audit/plugins.d/syslog.conf, /etc/default/grub
+# and the boot entries in /boot/loader/entries/, and it generates the
+# privileged-binary audit rules. The edits are idempotent, so they are
+# reapplied safely on every update. (SSH, pwquality and umask use their own
+# drop-ins, above.)
 %posttrans
-# gpgcheck=1 explícito no [main] do dnf.conf (regra SSG ensure_gpgcheck_globally_activated).
+# Explicit gpgcheck=1 in [main] of dnf.conf (SSG rule ensure_gpgcheck_globally_activated).
 if [ -f %{_sysconfdir}/dnf/dnf.conf ] && ! grep -q '^gpgcheck' %{_sysconfdir}/dnf/dnf.conf; then
     sed -i '/^\[main\]/a gpgcheck=1' %{_sysconfdir}/dnf/dnf.conf
 fi
-# Idade de senha no login.defs (regras accounts_{maximum,minimum}_age_login_defs).
-# Valores = os que o perfil 'standard' do SSG exige (o mesmo que o
-# herd-compliance-scan roda por padrão): a imagem passa no próprio perfil.
-# MAX 90 (rotação trimestral), MIN 7 (evita troca em ciclo p/ burlar histórico).
+# Password ageing in login.defs (rules accounts_{maximum,minimum}_age_login_defs).
+# Values are those the SSG 'standard' profile requires (the profile
+# herd-compliance-scan runs by default), so the image passes its own profile.
+# MAX 90 (quarterly rotation), MIN 7 (stops cycling through changes to get
+# around the password history).
 if [ -f %{_sysconfdir}/login.defs ]; then
     sed -ri 's/^(PASS_MAX_DAYS)[[:space:]]+.*/\1\t90/' %{_sysconfdir}/login.defs
     sed -ri 's/^(PASS_MIN_DAYS)[[:space:]]+.*/\1\t7/'  %{_sysconfdir}/login.defs
 fi
-# Retenção/ação do auditd (auditd.conf é do pacote 'audit', sem .d) — valores do
-# perfil 'standard' do SSG. Idempotente: substitui a chave se existir, senão anexa.
+# auditd retention and actions (auditd.conf belongs to the 'audit' package,
+# with no .d): values of the SSG 'standard' profile. Idempotent: replaces the
+# key if present, otherwise appends it.
 AC=%{_sysconfdir}/audit/auditd.conf
 if [ -f "$AC" ]; then
     for kv in "max_log_file 6" "num_logs 5" "max_log_file_action rotate" \
@@ -145,12 +153,12 @@ if [ -f "$AC" ]; then
         fi
     done
 fi
-# Regras de auditoria para binários privilegiados (setuid/setgid) — GERADAS aqui,
-# não estáticas: o conjunto de binários varia por imagem/instalação, e uma regra
-# "-a ... -F path=<binário ausente>" faz o augenrules ABORTAR o load antes do -e 2
-# (deixando a auditoria mutável, enabled 1). Visto no install via ISO (mínimo, sem
-# polkit-agent-helper-1). Gerar da lista real de setuid/setgid garante que todo
-# path existe e o -e 2 (imutável) aplica em qualquer imagem.
+# Audit rules for privileged (setuid/setgid) binaries are GENERATED here, not
+# static: the set of binaries varies per image and install (a minimal install
+# has no polkit-agent-helper-1), and a rule "-a ... -F path=<missing binary>"
+# makes augenrules ABORT the load before -e 2, leaving audit mutable
+# (enabled 1). Generating them from the real setuid/setgid list ensures every
+# path exists and -e 2 (immutable) applies on any image.
 PRIV=%{_sysconfdir}/audit/rules.d/privileged.rules
 {
     echo "## Gerado por capivaraos-herd-hardening (%posttrans): binários setuid/setgid presentes."
@@ -159,10 +167,11 @@ PRIV=%{_sysconfdir}/audit/rules.d/privileged.rules
     done
 } > "$PRIV" 2>/dev/null || true
 chmod 0640 "$PRIV" 2>/dev/null || true
-# Plugin audispd->syslog (regra auditd_audispd_syslog_plugin_activated).
+# audispd->syslog plugin (rule auditd_audispd_syslog_plugin_activated).
 SP=%{_sysconfdir}/audit/plugins.d/syslog.conf
 [ -f "$SP" ] && sed -ri 's/^([[:space:]]*active[[:space:]]*=[[:space:]]*)no/\1yes/' "$SP" || true
-# audit_backlog_limit=8192 no kernel cmdline (regra grub2_audit_backlog_limit_argument).
+# audit_backlog_limit=8192 on the kernel command line (rule
+# grub2_audit_backlog_limit_argument).
 if [ -f %{_sysconfdir}/default/grub ] && ! grep -q 'audit_backlog_limit=' %{_sysconfdir}/default/grub; then
     sed -ri 's/^(GRUB_CMDLINE_LINUX="?)/\1audit_backlog_limit=8192 /' %{_sysconfdir}/default/grub
 fi
@@ -180,8 +189,9 @@ done
 %{_bindir}/herd-compliance-scan
 %{_bindir}/herd-harden
 %{_datadir}/%{name}/ssg-fedora-ds.xml
-# Licença do datastream do SCAP Security Guide vendorado (BSD-3-Clause):
-# o BSD-3 exige reproduzir copyright + condições junto do material redistribuído.
+# Licence of the vendored SCAP Security Guide datastream (BSD-3-Clause):
+# BSD-3 requires the copyright and conditions to ship with the redistributed
+# material.
 %license scap/LICENSE.SCAP-Security-Guide
 
 %changelog
