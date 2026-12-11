@@ -1,14 +1,14 @@
 NAME="Herd"
-VERSION="2.0.0 (Community)"
+VERSION="2.0.1 (Community)"
 ID=capivaraos-herd
 ID_LIKE="fedora rhel"
 VERSION_ID=@FEDORA_VERSION@
 VERSION_CODENAME=""
 PLATFORM_ID="platform:f45"
-PRETTY_NAME="Herd by CapivaraOS 2.0.0 (Community)"
+PRETTY_NAME="Herd by CapivaraOS 2.0.1 (Community)"
 ANSI_COLOR="0;38;2;107;79;54"
 LOGO=capivaraos-logo
-CPE_NAME="cpe:/o:capivaraos:herd:2.0.0"
+CPE_NAME="cpe:/o:capivaraos:herd:2.0.1"
 HOME_URL="https://capivaraos.org/"
 DOCUMENTATION_URL="https://docs.capivaraos.org/pt/herd/"
 SUPPORT_URL="https://docs.capivaraos.org/pt/herd/suporte/"

@@ -1,6 +1,6 @@
 name = "capivaraos-herd"
 description = "Herd by CapivaraOS Community: headless server, Fedora 45 base"
-version = "2.0.0"
+version = "2.0.1"
 # Fedora 45 base. osbuild-composer composes for this distro whatever the host
 # release (it ships fedora-45.json in /usr/share/osbuild-composer/repositories/),
 # so an F44 host builds an F45 image natively, with no mock or container.
