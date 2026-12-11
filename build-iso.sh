@@ -69,9 +69,15 @@ PAYLOAD_PKGS=(
 # and they differ per architecture: x86_64 boots by BIOS or UEFI, aarch64 by
 # UEFI only. osbuild and lorax build for the host architecture, so an aarch64
 # ISO is built on an aarch64 host.
+# Anaconda installs its boot loader packages from the offline repository, so
+# every package it asks for must be there (pyanaconda bootloader/efi.py and
+# grub2.py): the UEFI list is grub2-efi-<arch>, shim-<arch> and
+# efibootmgr, grub2-tools, grub2-tools-extra, grubby; aarch64 also needs
+# grub2-efi-aa64-cdboot. A missing one stops a UEFI install.
+EFI_COMMON=(efibootmgr grub2-tools grub2-tools-extra grubby)
 case "$ARCH" in
-    x86_64)  BOOT_PKGS=(grub2-pc grub2-pc-modules grub2-efi-x64 grub2-efi-x64-modules shim-x64) ;;
-    aarch64) BOOT_PKGS=(grub2-efi-aa64 grub2-efi-aa64-modules shim-aa64) ;;
+    x86_64)  BOOT_PKGS=(grub2-pc grub2-pc-modules grub2-efi-x64 grub2-efi-x64-modules shim-x64 "${EFI_COMMON[@]}") ;;
+    aarch64) BOOT_PKGS=(grub2-efi-aa64 grub2-efi-aa64-modules grub2-efi-aa64-cdboot shim-aa64 "${EFI_COMMON[@]}") ;;
     *) echo "ERROR: unsupported architecture ${ARCH} (x86_64 or aarch64)." >&2; exit 1 ;;
 esac
 
@@ -270,6 +276,13 @@ else
     guard_check_rpms "$FEDORA_KEY" "${HERD_KEYS[@]}" -- "${PAYLOAD_RPMS[@]}"
 fi
 echo "    ${#PAYLOAD_RPMS[@]} payload packages: signatures OK."
+
+# Every boot loader package Anaconda asks for is in the offline repository.
+for p in "${BOOT_PKGS[@]}"; do
+    compgen -G "$WORK/repo/${p}-[0-9]*.rpm" >/dev/null \
+        || guard_die "boot loader package ${p} is missing from the offline repository; a UEFI install would fail."
+done
+echo "    boot loader packages present: ${BOOT_PKGS[*]}"
 
 # ── 3. Inject kickstart + repository into the ISO (mkksiso) ─────────────────
 # -a adds the repository at /repo on the ISO; -c points Anaconda at it; --ks
