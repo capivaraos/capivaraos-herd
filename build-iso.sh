@@ -65,7 +65,7 @@ PAYLOAD_PKGS=(
     systemd-pam kmscon cryptsetup
 )
 
-# Bootloader packages for an offline install. They are not @core dependencies,
+# Bootloader packages for an offline install. Some are not @core dependencies,
 # and they differ per architecture: x86_64 boots by BIOS or UEFI, aarch64 by
 # UEFI only. osbuild and lorax build for the host architecture, so an aarch64
 # ISO is built on an aarch64 host.
@@ -229,7 +229,7 @@ dnf -y --releasever="$RELEASEVER" \
     install --downloadonly \
     @core NetworkManager kernel dracut \
     "${BOOT_PKGS[@]}" \
-    grub2-tools grub2-tools-minimal grub2-tools-extra efibootmgr \
+    grub2-tools-minimal \
     lvm2 mdadm dosfstools xfsprogs e2fsprogs btrfs-progs \
     "${PAYLOAD_PKGS[@]}"
 # Collect the downloaded RPMs from the cache.
@@ -280,7 +280,7 @@ echo "    ${#PAYLOAD_RPMS[@]} payload packages: signatures OK."
 # Every boot loader package Anaconda asks for is in the offline repository.
 for p in "${BOOT_PKGS[@]}"; do
     compgen -G "$WORK/repo/${p}-[0-9]*.rpm" >/dev/null \
-        || guard_die "boot loader package ${p} is missing from the offline repository; a UEFI install would fail."
+        || guard_die "boot loader package ${p} is missing from the offline repository; the installer would stop. Rebuild it with FORCE_REPO=1."
 done
 echo "    boot loader packages present: ${BOOT_PKGS[*]}"
 
