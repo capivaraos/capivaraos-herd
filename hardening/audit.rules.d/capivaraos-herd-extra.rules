@@ -1,9 +1,11 @@
-## CapivaraOS HERD — regras que o remediador do SSG não emite (sub-regras)
-## Eventos de deleção de arquivo (unlink/rename), incl. rename* p/ a regra
-## audit_rules_file_deletion_events_rename.
+## CapivaraOS Herd: rules the SSG remediation does not emit (sub-rules).
+## File deletion events (unlink/rename), including rename* for the rule
+## audit_rules_file_deletion_events_rename. 64-bit unlink and rename are in
+## capivaraos-herd-legacy-syscalls.rules, generated at install time: aarch64
+## does not have these system calls.
 -a always,exit -F arch=b32 -S unlink,unlinkat,rename,renameat,renameat2 -F auid>=1000 -F auid!=unset -F key=delete
--a always,exit -F arch=b64 -S unlink,unlinkat,rename,renameat,renameat2 -F auid>=1000 -F auid!=unset -F key=delete
-## Modificação de usuários/grupos (identity) — inclui /etc/group p/ a regra
+-a always,exit -F arch=b64 -S unlinkat,renameat,renameat2 -F auid>=1000 -F auid!=unset -F key=delete
+## User and group changes (identity), including /etc/group for the rule
 ## audit_rules_usergroup_modification_group.
 -w /etc/group -p wa -k audit_rules_usergroup_modification
 -w /etc/passwd -p wa -k audit_rules_usergroup_modification
