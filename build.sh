@@ -25,7 +25,9 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck source=tools/build-guards.sh
+. "$SCRIPT_DIR/tools/build-guards.sh"
 BLUEPRINT_TOML="$SCRIPT_DIR/blueprints/capivaraos-herd.toml"
 BLUEPRINT_NAME="capivaraos-herd"
 VERSION="$(awk -F'"' '/^version[[:space:]]*=/{print $2; exit}' "$BLUEPRINT_TOML")"
@@ -58,47 +60,86 @@ command -v composer-cli >/dev/null || {
 # any output". The branding repo is therefore served over local HTTP. It
 # serves only the Herd RPM, so branding from another spin cannot be picked up.
 HTTP_PID=""
-cleanup() { [ -n "$HTTP_PID" ] && kill "$HTTP_PID" 2>/dev/null || true; }
+STAGE=""
+cleanup() {
+    [ -n "$HTTP_PID" ] && kill "$HTTP_PID" 2>/dev/null
+    [ -n "$STAGE" ] && rm -rf "$STAGE"
+    return 0
+}
 trap cleanup EXIT
 
-if [ -d "$BRANDING_REPO" ]; then
-    BRANDING_PORT="${BRANDING_PORT:-8099}"
-    python3 -m http.server "$BRANDING_PORT" --bind 127.0.0.1 \
-        --directory "$BRANDING_REPO" >/dev/null 2>&1 &
-    HTTP_PID=$!
+# A source left by an earlier run is always removed, so it is never reused.
+sudo composer-cli sources delete capivaraos-herd-branding 2>/dev/null || true
+[ -d "$BRANDING_REPO" ] || [ -L "$BRANDING_REPO" ] \
+    || guard_die "branding repository not found in ${BRANDING_REPO}. Build the Herd RPMs and run createrepo_c first (see README.md)."
 
-    # Wait for the server to answer before registering the source.
-    for _ in $(seq 1 20); do
-        if curl -sf "http://127.0.0.1:${BRANDING_PORT}/repodata/repomd.xml" -o /dev/null; then
-            break
-        fi
-        sleep 0.5
-    done
-    curl -sf "http://127.0.0.1:${BRANDING_PORT}/repodata/repomd.xml" -o /dev/null || {
-        echo "ERROR: the branding HTTP server did not answer on port ${BRANDING_PORT}." >&2
-        echo "       (set BRANDING_PORT=<free port> if 8099 is in use.)" >&2
-        exit 1
-    }
+# our_listener: the only listener on the port is our server.
+our_listener() {
+    command -v ss >/dev/null || guard_die "ss (iproute) is needed to check the port."
+    local l; l="$(ss -Hltnp "sport = :${BRANDING_PORT}" 2>/dev/null)"
+    [ "$(printf '%s\n' "$l" | grep -c .)" -eq 1 ] \
+        && printf '%s\n' "$l" | grep -q "pid=${HTTP_PID}," \
+        || guard_die "port ${BRANDING_PORT} is not served by this build's server alone."
+}
 
-    SRC_TOML="$(mktemp)"
-    cat > "$SRC_TOML" <<EOF
+# Owner, mode and signatures of the Herd packages (HERD_TEST_UNSIGNED=1
+# skips the signatures, for test builds only), checked in a private copy
+# that is the only directory served.
+STAGE="$(mktemp -d)"
+chmod 0755 "$STAGE"
+guard_stage_herd "$BRANDING_REPO" "$STAGE/repo" "$SCRIPT_DIR"
+# Hashes of the packages this qcow2 is built from; release-build.sh checks
+# that the ISO used the same ones.
+mkdir -p "$RESULT_DIR"
+install -m 0644 "$STAGE/repo.sha256" "$RESULT_DIR/.herd-inputs-qcow2.sha256"
+BRANDING_PORT="${BRANDING_PORT:-8099}"
+# The port must be free, so that osbuild reads only this build's server.
+command -v ss >/dev/null || guard_die "ss (iproute) is needed to check the port."
+[ -z "$(ss -Hltn "sport = :${BRANDING_PORT}" 2>/dev/null)" ] \
+    || guard_die "port ${BRANDING_PORT} is already in use (set BRANDING_PORT=<free port>)."
+python3 -m http.server "$BRANDING_PORT" --bind 127.0.0.1 \
+    --directory "$STAGE/repo" >/dev/null 2>&1 &
+HTTP_PID=$!
+
+# Wait for the server to answer before registering the source.
+for _ in $(seq 1 20); do
+    if curl -sf "http://127.0.0.1:${BRANDING_PORT}/repodata/repomd.xml" -o /dev/null; then
+        break
+    fi
+    sleep 0.5
+done
+curl -sf "http://127.0.0.1:${BRANDING_PORT}/repodata/repomd.xml" -o /dev/null || {
+    echo "ERROR: the branding HTTP server did not answer on port ${BRANDING_PORT}." >&2
+    echo "       (set BRANDING_PORT=<free port> if 8099 is in use.)" >&2
+    exit 1
+}
+# The answer must come from our server, serving our copy.
+kill -0 "$HTTP_PID" 2>/dev/null || guard_die "the branding HTTP server exited."
+our_listener
+curl -sf "http://127.0.0.1:${BRANDING_PORT}/repodata/repomd.xml" \
+    | cmp -s - "$STAGE/repo/repodata/repomd.xml" \
+    || guard_die "port ${BRANDING_PORT} does not serve ${STAGE}/repo."
+# Signature check in osbuild too, with the two Herd public keys inline.
+if [ "${HERD_TEST_UNSIGNED:-}" = 1 ]; then
+    SRC_GPG="check_gpg = false"
+else
+    mapfile -t SRC_KEYS < <(guard_herd_keys "$SCRIPT_DIR")
+    SRC_GPG="check_gpg = true
+gpgkeys = [$(python3 -I -c 'import json,sys; print(", ".join(json.dumps(open(f).read()) for f in sys.argv[1:]))' "${SRC_KEYS[@]}")]"
+fi
+
+SRC_TOML="$(mktemp)"
+cat > "$SRC_TOML" <<EOF
 id = "capivaraos-herd-branding"
 name = "CapivaraOS HERD branding (local)"
 type = "yum-baseurl"
 url = "http://127.0.0.1:${BRANDING_PORT}/"
-check_gpg = false
+${SRC_GPG}
 check_ssl = false
 system = false
 EOF
-    # Remove an older source of the same name (e.g. file:// from an earlier run)
-    # so that the HTTP URL really replaces it.
-    sudo composer-cli sources delete capivaraos-herd-branding 2>/dev/null || true
-    sudo composer-cli sources add "$SRC_TOML"
-    rm -f "$SRC_TOML"
-else
-    echo "WARNING: branding repository not found in ${BRANDING_REPO}." >&2
-    echo "         Run rpm/build-rpm.sh and createrepo_c first (see README.md)." >&2
-fi
+sudo composer-cli sources add "$SRC_TOML"
+rm -f "$SRC_TOML"
 
 # ── 1b. Fedora updates repository ───────────────────────────────────────────
 # osbuild-composer's fedora-45 definition only has the release repository, so
@@ -114,15 +155,20 @@ FEDORA_REPOS_JSON="/usr/share/osbuild-composer/repositories/fedora-45.json"
 OVERRIDE_JSON="/etc/osbuild-composer/repositories/fedora-45.json"
 [ -f "$FEDORA_REPOS_JSON" ] || { echo "ERROR: $FEDORA_REPOS_JSON not found" >&2; exit 1; }
 NEW_JSON="$(mktemp)"
-python3 -I - "$FEDORA_REPOS_JSON" > "$NEW_JSON" <<'PY'
+# Only the host architecture is changed and checked (osbuild composes for the
+# host): newer osbuild-composer lists riscv64 with no signature check, and the
+# other architectures are copied as they are.
+python3 -I - "$FEDORA_REPOS_JSON" "$ARCH" > "$NEW_JSON" <<'PY'
 import copy, json, sys
 data = json.load(open(sys.argv[1]))
-for arch, repos in data.items():
-    base = next(r for r in repos if r.get("name") == "fedora")
-    if not base.get("check_gpg") or not base.get("gpgkey"):
-        sys.exit(f"fedora repository for {arch} has no signature check")
-    if any(r.get("name") == "updates" for r in repos):
-        continue
+arch = sys.argv[2]
+repos = data.get(arch)
+if not repos:
+    sys.exit(f"no fedora-45 repositories for {arch}")
+base = next(r for r in repos if r.get("name") == "fedora")
+if not base.get("check_gpg") or not base.get("gpgkey"):
+    sys.exit(f"fedora repository for {arch} has no signature check")
+if not any(r.get("name") == "updates" for r in repos):
     upd = copy.deepcopy(base)
     upd["name"] = "updates"
     upd["metalink"] = (
@@ -147,6 +193,7 @@ sudo composer-cli blueprints depsolve "$BLUEPRINT_NAME"
 # ── 3. Compose each image type ──────────────────────────────────────────────
 mkdir -p "$RESULT_DIR"
 for TYPE in "${TYPES[@]}"; do
+    our_listener
     echo "==> Composing ${TYPE}..."
     COMPOSE_ID="$(sudo composer-cli compose start "$BLUEPRINT_NAME" "$TYPE" \
         | awk '/Compose/{print $2}')"

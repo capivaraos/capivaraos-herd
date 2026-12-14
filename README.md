@@ -69,6 +69,16 @@ createrepo_c "$REPO"
 
 Output goes to `out/`.
 
+The image builds use only Herd packages **signed with a Herd key** (the keys in
+`keys/`), and they check every Fedora package against the Fedora key. They copy
+the Herd packages into a directory of their own, check them there and build
+from that copy; the local repository may hold only `capivaraos-herd-*.rpm`
+files, owned by you or root and not writable by group or others. A package built with
+`rpm/build-rpm*.sh` is unsigned until it is signed. For a **test** build from
+unsigned packages, run with `HERD_TEST_UNSIGNED=1` (for example
+`sudo HERD_TEST_UNSIGNED=1 ./build-iso.sh`): the Herd signatures are then not
+checked, and the images are for tests only. `release-build.sh` refuses it.
+
 ## Branded installer ISO (lorax)
 
 The osbuild `image-installer` above works, but its **installer** (boot menu and
