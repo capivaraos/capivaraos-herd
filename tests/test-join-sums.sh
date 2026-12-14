@@ -5,8 +5,9 @@
 # four lines, and that each of these is refused, writing nothing:
 #   missing architecture, different versions, a build from another commit,
 #   a duplicate line, a stale SHA256SUMS or SHA256SUMS.asc, a changed image,
-#   an extra image, a path in a file name, a short commit, different Herd
-#   packages or keys, no package or key lines.
+#   an extra image, images of another version, a path in a file name, a
+#   short commit, a SOURCE naming the wrong architecture, different Herd
+#   packages, no package or key lines.
 # Usage (from the repository root): ./tests/test-join-sums.sh
 # =============================================================================
 set -euo pipefail

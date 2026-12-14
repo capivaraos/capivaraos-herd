@@ -60,7 +60,7 @@ guard_fedora_key() {
     guard_die "Fedora $1 key not found (install fedora-gpg-keys)."
 }
 
-# guard_check_rpms KEYDIR-LABEL KEYFILES... -- RPMS...: every RPM must carry a
+# guard_check_rpms KEYFILES... -- RPMS...: every RPM must carry a
 # valid signature from one of the key files. Prints one line per refusal and
 # fails if there is any.
 guard_check_rpms() {
@@ -154,8 +154,9 @@ PY
 }
 
 # guard_herd_rpms DIR PROJECT_DIR: checks the local Herd package directory:
-# owner and mode, no other-writable file in it, and the signature of every
-# capivaraos-herd-* package (skipped with HERD_TEST_UNSIGNED=1).
+# owner and mode, no symlink and no file writable by group or others in it,
+# and the signature of every capivaraos-herd-* package (skipped with
+# HERD_TEST_UNSIGNED=1).
 guard_herd_rpms() {
     local d="$1" p="$2" uids
     mapfile -t uids < <(guard_input_uids)

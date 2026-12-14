@@ -93,9 +93,7 @@ guard_stage_herd "$BRANDING_REPO" "$STAGE/repo" "$SCRIPT_DIR"
 mkdir -p "$RESULT_DIR"
 install -m 0644 "$STAGE/repo.sha256" "$RESULT_DIR/.herd-inputs-qcow2.sha256"
 BRANDING_PORT="${BRANDING_PORT:-8099}"
-# The port must be free: if another process already listened on it, the
-# server below would fail silently and osbuild would take that process's
-# packages.
+# The port must be free, so that osbuild reads only this build's server.
 command -v ss >/dev/null || guard_die "ss (iproute) is needed to check the port."
 [ -z "$(ss -Hltn "sport = :${BRANDING_PORT}" 2>/dev/null)" ] \
     || guard_die "port ${BRANDING_PORT} is already in use (set BRANDING_PORT=<free port>)."

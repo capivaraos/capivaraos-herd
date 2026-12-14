@@ -12,8 +12,8 @@
 #      set -e; HERD_TEST_UNSIGNED=1 skips signatures but not owner and mode;
 #   2b. the checked copy: root's, indexed, hashes listed, removed after a
 #      refusal; a symlink to a root-only file and a FIFO are refused and not
-#      read; a non-Herd package or one in a
-#      subdirectory of the input is refused;
+#      read; a non-Herd package or one in a subdirectory of the input is
+#      refused;
 #   3. Fedora packages pass with the Fedora key and are refused without it.
 # Does not touch the host. Requires podman. Usage (from the repository root):
 #   ./tests/test-build-guards.sh
