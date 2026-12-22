@@ -1,0 +1,16 @@
+<update from="capivaraos-bot@users.noreply.github.com" status="stable" type="security" version="1">
+  <id>HERD-2026-0001</id>
+  <title>capivaraos-herd-hardening: syscall audit rules take effect</title>
+  <issued date="2026-12-14 11:36:06" />
+  <severity>Moderate</severity>
+  <description>Syscall audit rules of capivaraos-herd-hardening take effect, and the Herd audit rules load on aarch64. Reboot after the update to apply them. See GHSA-x5j9-rj3q-757h.</description>
+  <references />
+  <pkglist>
+    <collection short="capivaraos-herd">
+      <name>CapivaraOS Herd</name>
+      <package name="capivaraos-herd-hardening" epoch="0" version="2.0.0" release="3.fc45.herd" arch="noarch" src="capivaraos-herd-hardening-2.0.0-3.fc45.herd.src.rpm">
+        <filename>capivaraos-herd-hardening-2.0.0-3.fc45.herd.noarch.rpm</filename>
+      </package>
+    </collection>
+  </pkglist>
+</update>
