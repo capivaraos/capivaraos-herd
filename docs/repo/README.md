@@ -54,15 +54,17 @@ repo-herd.capivaraos.org/              (GitHub Pages of capivaraos/repo-herd)
 ├── RPM-GPG-KEY-capivaraos-herd          current public key
 ├── RPM-GPG-KEY-capivaraos-herd-reserve  reserve public key
 └── f45/                               Fedora base release ($releasever)
-    └── x86_64/                        (one directory per architecture; x86_64 only today)
-        ├── testing/repodata/          QA channel (enabled=0 on clients)
-        │     repomd.xml, repomd.xml.asc, primary, filelists, ...
-        └── stable/repodata/           production channel (enabled=1)
-              repomd.xml, repomd.xml.asc, primary, ...,
-              updateinfo (when advisories exist)
+    ├── x86_64/                        (one directory per architecture)
+    │   ├── testing/repodata/          QA channel (enabled=0 on clients)
+    │   │     repomd.xml, repomd.xml.asc, primary, filelists, ...
+    │   └── stable/repodata/           production channel (enabled=1)
+    │         repomd.xml, repomd.xml.asc, primary, ...,
+    │         updateinfo (when advisories exist)
+    └── aarch64/                       same layout as x86_64
 
 github.com/capivaraos/repo-herd/releases
-└── herd-f45-x86_64-testing, herd-f45-x86_64-stable   the .rpm files
+├── herd-f45-x86_64-testing, herd-f45-x86_64-stable     the .rpm files
+└── herd-f45-aarch64-testing, herd-f45-aarch64-stable   the .rpm files
 ```
 
 The two public keys at the Pages root are there for people to download and
