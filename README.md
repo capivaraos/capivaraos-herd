@@ -33,7 +33,7 @@ From a single **osbuild blueprint** (`blueprints/capivaraos-herd.toml`),
 | `image-installer` | Headless installer ISO (bare metal)   |
 
 osbuild composes for the architecture of the host it runs on. The published
-images are x86_64.
+images are x86_64 and, from 2.0.1, aarch64.
 
 ## Why osbuild (and not kickstart and livemedia-creator)
 
